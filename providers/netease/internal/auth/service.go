@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"bitaria/ncm-bridge/internal/contract"
@@ -80,11 +81,21 @@ type DailySigninResult struct {
 	Message       string `json:"message"`
 }
 
+type cachedVipBadge struct {
+	userID     int64
+	staticURL  string
+	dynamicURL string
+	label      string
+	fetchedAt  time.Time
+}
+
 type Service struct {
 	jar          *gateway.SessionCookieJar
 	baseURL      string
 	client       *http.Client
 	customClient *http.Client
+	vipMu        sync.Mutex
+	vipCache     *cachedVipBadge
 }
 
 func NewService(jar *gateway.SessionCookieJar, opts ...Option) *Service {
@@ -445,7 +456,8 @@ func (s *Service) Status(ctx context.Context) (contract.AuthSessionStatus, error
 		out.AvatarURL = &avatar
 	}
 	out.VipType = resolveVipType(parsed.Profile.VipType, parsed.Account)
-	if staticURL, dynamicURL, label := s.fetchOfficialVipBadge(ctx); staticURL != "" || dynamicURL != "" || label != "" {
+	staticURL, dynamicURL, label := s.fetchOfficialVipBadge(ctx, uid)
+	if staticURL != "" || dynamicURL != "" || label != "" {
 		if staticURL != "" {
 			out.VipIconURL = &staticURL
 		} else if dynamicURL != "" {
@@ -469,9 +481,21 @@ func normalizeHTTPS(raw string) string {
 	return trimmed
 }
 
-func (s *Service) fetchOfficialVipBadge(ctx context.Context) (string, string, string) {
+func (s *Service) fetchOfficialVipBadge(ctx context.Context, uid int64) (string, string, string) {
+	s.vipMu.Lock()
+	if s.vipCache != nil && s.vipCache.userID == uid && time.Since(s.vipCache.fetchedAt) < 30*time.Minute {
+		c := *s.vipCache
+		s.vipMu.Unlock()
+		return c.staticURL, c.dynamicURL, c.label
+	}
+	fallback := s.vipCache
+	s.vipMu.Unlock()
+
 	statusCode, body, err := s.postWeapi(ctx, pathVipInfoFront, map[string]any{})
 	if err != nil || statusCode < 200 || statusCode >= 300 {
+		if fallback != nil && fallback.userID == uid {
+			return fallback.staticURL, fallback.dynamicURL, fallback.label
+		}
 		return "", "", ""
 	}
 	type vipTierInfo struct {
@@ -490,6 +514,9 @@ func (s *Service) fetchOfficialVipBadge(ctx context.Context) (string, string, st
 		} `json:"data"`
 	}
 	if json.Unmarshal(body, &env) != nil || env.Code != 200 {
+		if fallback != nil && fallback.userID == uid {
+			return fallback.staticURL, fallback.dynamicURL, fallback.label
+		}
 		return "", "", ""
 	}
 	nowMs := time.Now().UnixMilli()
@@ -504,16 +531,25 @@ func (s *Service) fetchOfficialVipBadge(ctx context.Context) (string, string, st
 		}
 		return "", "", ""
 	}
-	if sURL, dURL, l := pick(env.Data.Redplus, "黑胶 SVIP"); sURL != "" || dURL != "" {
-		return sURL, dURL, l
+	sURL, dURL, label := pick(env.Data.Redplus, "黑胶 SVIP")
+	if sURL == "" && dURL == "" {
+		sURL, dURL, label = pick(env.Data.Associator, "黑胶 VIP")
 	}
-	if sURL, dURL, l := pick(env.Data.Associator, "黑胶 VIP"); sURL != "" || dURL != "" {
-		return sURL, dURL, l
+	if sURL == "" && dURL == "" {
+		sURL, dURL, label = pick(env.Data.MusicPackage, "音乐包")
 	}
-	if sURL, dURL, l := pick(env.Data.MusicPackage, "音乐包"); sURL != "" || dURL != "" {
-		return sURL, dURL, l
+	if sURL != "" || dURL != "" {
+		s.vipMu.Lock()
+		s.vipCache = &cachedVipBadge{
+			userID:     uid,
+			staticURL:  sURL,
+			dynamicURL: dURL,
+			label:      label,
+			fetchedAt:  time.Now(),
+		}
+		s.vipMu.Unlock()
 	}
-	return "", "", ""
+	return sURL, dURL, label
 }
 
 func resolveVipType(
@@ -560,6 +596,9 @@ func (s *Service) Logout(ctx context.Context) (LogoutResult, error) {
 		_, _, _ = s.postWeapi(ctx, pathLogout, nil)
 	}
 	s.jar.Clear()
+	s.vipMu.Lock()
+	s.vipCache = nil
+	s.vipMu.Unlock()
 	return LogoutResult{Ok: true}, nil
 }
 
