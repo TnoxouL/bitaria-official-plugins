@@ -1,0 +1,24 @@
+{
+  "id": "official.abyss-aurora",
+  "name": "深海极光",
+  "version": "1.0.0",
+  "author": "BitAria Official",
+  "description": "深海墨绿底色配翡翠青高光，明暗双态护眼聆听",
+  "colorScheme": "dark",
+  "darkTokens": {
+    "bgBase": "#060e0c",
+    "bgElevated": "#0c1714",
+    "bgGlass": "rgba(12, 23, 20, 0.82)",
+    "borderSubtle": "rgba(45, 212, 191, 0.12)",
+    "accent": "#2dd4bf",
+    "accentContrast": "#042f2e"
+  },
+  "lightTokens": {
+    "bgBase": "#eef7f5",
+    "bgElevated": "#ffffff",
+    "bgGlass": "rgba(255, 255, 255, 0.86)",
+    "borderSubtle": "rgba(13, 148, 136, 0.14)",
+    "accent": "#0d9488",
+    "accentContrast": "#ffffff"
+  }
+}

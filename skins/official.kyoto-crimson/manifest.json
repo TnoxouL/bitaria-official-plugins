@@ -1,0 +1,24 @@
+{
+  "id": "official.kyoto-crimson",
+  "name": "京都绯红",
+  "version": "1.0.0",
+  "author": "BitAria Official",
+  "description": "炭墨暖灰融合克制绯红强调色，支持明暗双态切换",
+  "colorScheme": "dark",
+  "darkTokens": {
+    "bgBase": "#0d090a",
+    "bgElevated": "#161012",
+    "bgGlass": "rgba(22, 16, 18, 0.82)",
+    "borderSubtle": "rgba(244, 63, 94, 0.12)",
+    "accent": "#f43f5e",
+    "accentContrast": "#ffffff"
+  },
+  "lightTokens": {
+    "bgBase": "#faf3f4",
+    "bgElevated": "#ffffff",
+    "bgGlass": "rgba(255, 255, 255, 0.86)",
+    "borderSubtle": "rgba(225, 29, 72, 0.12)",
+    "accent": "#e11d48",
+    "accentContrast": "#ffffff"
+  }
+}

@@ -1,0 +1,30 @@
+name: Build & Release Official Plugins
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+      - name: Run NetEase provider tests
+        run: (cd providers/netease && go test ./...)
+      - name: Build all L1/L2/L3 plugin packages
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          chmod +x scripts/build-all.sh
+          ./scripts/build-all.sh "${VERSION}"
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: dist/release/*

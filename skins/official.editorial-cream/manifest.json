@@ -1,0 +1,24 @@
+{
+  "id": "official.editorial-cream",
+  "name": "胶片米白",
+  "version": "1.0.0",
+  "author": "BitAria Official",
+  "description": "温润米白画册质感与暖棕强调色，夜间自动切换暖褐纸墨",
+  "colorScheme": "light",
+  "lightTokens": {
+    "bgBase": "#f7f3eb",
+    "bgElevated": "#fffdf8",
+    "bgGlass": "rgba(255, 253, 248, 0.88)",
+    "borderSubtle": "rgba(180, 83, 9, 0.12)",
+    "accent": "#b45309",
+    "accentContrast": "#ffffff"
+  },
+  "darkTokens": {
+    "bgBase": "#120f0c",
+    "bgElevated": "#1b1612",
+    "bgGlass": "rgba(27, 22, 18, 0.84)",
+    "borderSubtle": "rgba(245, 158, 11, 0.12)",
+    "accent": "#f59e0b",
+    "accentContrast": "#1c1917"
+  }
+}

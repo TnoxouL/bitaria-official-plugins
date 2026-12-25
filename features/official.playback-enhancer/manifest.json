@@ -1,0 +1,39 @@
+{
+  "id": "official.playback-enhancer",
+  "name": "听歌效率助手",
+  "version": "1.0.0",
+  "author": "BitAria Official",
+  "description": "支持按关键词自动跳过伴奏/DJ 版本、动态同步窗口标题与切歌轻提示。",
+  "enabledByDefault": true,
+  "settingsSchema": [
+    {
+      "key": "autoSkipEnabled",
+      "label": "自动跳过命中关键词的曲目",
+      "description": "切歌时若标题命中下方黑名单关键词（如伴奏/DJ版），自动跳过并弹出底部提示",
+      "kind": "toggle",
+      "defaultValue": true
+    },
+    {
+      "key": "skipKeywords",
+      "label": "自动跳过关键词列表",
+      "description": "使用逗号分隔多个关键词，不区分大小写",
+      "placeholder": "伴奏, 伴奏版, 纯伴奏, DJ版, 铃声版",
+      "kind": "text",
+      "defaultValue": "伴奏, 伴奏版, 纯伴奏, DJ版, 铃声版"
+    },
+    {
+      "key": "syncWindowTitle",
+      "label": "同步歌曲信息到窗口标题栏",
+      "description": "在系统任务栏与窗口标题中动态显示「曲名 - 歌手 · BitAria」",
+      "kind": "toggle",
+      "defaultValue": true
+    },
+    {
+      "key": "trackChangeToast",
+      "label": "切歌底部轻量提示",
+      "description": "每次切歌时弹出非侵入式轻提示，显示当前播放曲目",
+      "kind": "toggle",
+      "defaultValue": false
+    }
+  ]
+}

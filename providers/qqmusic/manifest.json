@@ -1,0 +1,12 @@
+{
+  "id": "official.provider-qqmusic",
+  "provider_id": "qqmusic",
+  "name": "BitAria QQ Music Provider Script",
+  "display_name": "QQ 音乐",
+  "version": "0.6.1",
+  "platform": "noarch",
+  "entry": "qqmusic-provider.js",
+  "accent_color": "#16a34a",
+  "scan_hint": "请使用手机 QQ 扫描二维码授权登录",
+  "allowed_hosts": ["*.qq.com", "qq.com", "*.gtimg.cn"]
+}
