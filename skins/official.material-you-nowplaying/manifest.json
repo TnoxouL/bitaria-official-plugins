@@ -1,0 +1,11 @@
+{
+  "id": "official.material-you-nowplaying",
+  "name": "Material You 莫奈全面美化（官方旗舰插件）",
+  "version": "0.6.2",
+  "apiVersion": "1",
+  "kind": "slot",
+  "slots": ["nowPlaying"],
+  "author": "BitAria Official",
+  "description": "封面动态莫奈取色驱动全站强调色，支持双栏/悬浮卡/纯歌词布局与实时外观定制。",
+  "tags": ["L1 界面", "Material You", "莫奈取色"]
+}
