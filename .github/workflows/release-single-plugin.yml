@@ -1,0 +1,33 @@
+name: Release Single Official Plugin
+
+on:
+  push:
+    tags: ["official.*-v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release-single:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse plugin id and version from tag
+        id: meta
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          PLUGIN_ID="${TAG%-v*}"
+          VERSION="${TAG##*-v}"
+          echo "plugin_id=${PLUGIN_ID}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+      - name: Build single plugin package
+        run: |
+          chmod +x scripts/build-single.sh
+          ./scripts/build-single.sh "${{ steps.meta.outputs.plugin_id }}" "${{ steps.meta.outputs.version }}"
+      - name: Publish Single Plugin GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "${{ steps.meta.outputs.plugin_id }} v${{ steps.meta.outputs.version }}"
+          generate_release_notes: true
+          prerelease: false
+          files: dist/release/*
