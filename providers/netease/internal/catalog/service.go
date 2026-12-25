@@ -107,6 +107,7 @@ func (s *Service) Register(srv *rpc.Server) {
 	srv.Register("catalog.personal_roaming", s.handlePersonalRoaming)
 	srv.Register("comment.list", s.handleCommentList)
 	srv.Register("comment.add", s.handleCommentAdd)
+	srv.Register("comment.like", s.handleCommentLike)
 	srv.Register("comment.floor", s.handleCommentFloor)
 	srv.Register("track.available_qualities", s.handleTrackQualities)
 	srv.Register("playlist.create", s.handlePlaylistCreate)

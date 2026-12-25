@@ -16,6 +16,7 @@ type upstreamComment struct {
 	Content   string `json:"content"`
 	Time      int64  `json:"time"`
 	Liked     int64  `json:"likedCount"`
+	IsLiked   bool   `json:"liked"`
 	User      struct {
 		UserID    int64  `json:"userId"`
 		Nickname  string `json:"nickname"`
@@ -43,6 +44,7 @@ func mapUpstreamComment(raw upstreamComment) (contract.CommentItem, bool) {
 		Content:    strings.TrimSpace(raw.Content),
 		TimeMs:     raw.Time,
 		LikedCount: clampUint32(raw.Liked),
+		Liked:      raw.IsLiked,
 		ReplyCount: clampUint32(replyCount),
 	}, true
 }
@@ -131,6 +133,63 @@ func (u *httpUpstream) commentAdd(
 	return u.postForm(ctx, defaultMainOrigin, "/weapi/resource/comments/add", map[string]string{
 		"threadId": threadID,
 		"content":  content,
+	})
+}
+
+type CommentLikeParams struct {
+	ResourceType string `json:"resource_type"`
+	ResourceID   string `json:"resource_id"`
+	CommentID    string `json:"comment_id"`
+	Liked        bool   `json:"liked"`
+}
+
+func (s *Service) handleCommentLike(ctx context.Context, params json.RawMessage) (any, error) {
+	var req CommentLikeParams
+	if err := decodeRequiredObjectParams(params, &req); err != nil {
+		return nil, err
+	}
+	threadID, err := buildCommentThreadID(req.ResourceType, req.ResourceID)
+	if err != nil {
+		return nil, err
+	}
+	cid := strings.TrimSpace(req.CommentID)
+	if cid == "" {
+		return nil, rpc.NewError(contract.ErrCodeInvalidParams, "comment_id must not be empty")
+	}
+	if _, err := s.upstream.commentLike(ctx, threadID, cid, req.Liked); err != nil {
+		return nil, err
+	}
+	return map[string]any{"ok": true, "liked": req.Liked}, nil
+}
+
+func commentLikePath(liked bool) string {
+	if liked {
+		return "/weapi/v1/comment/like"
+	}
+	return "/weapi/v1/comment/unlike"
+}
+
+func (u *defaultNeteaseUpstream) commentLike(
+	ctx context.Context,
+	threadID string,
+	commentID string,
+	liked bool,
+) ([]byte, error) {
+	return u.postWeapi(ctx, defaultMainOrigin, commentLikePath(liked), map[string]string{
+		"threadId":  threadID,
+		"commentId": commentID,
+	}, nil)
+}
+
+func (u *httpUpstream) commentLike(
+	ctx context.Context,
+	threadID string,
+	commentID string,
+	liked bool,
+) ([]byte, error) {
+	return u.postForm(ctx, defaultMainOrigin, commentLikePath(liked), map[string]string{
+		"threadId":  threadID,
+		"commentId": commentID,
 	})
 }
 

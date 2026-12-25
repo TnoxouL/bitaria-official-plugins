@@ -385,6 +385,7 @@ type CommentItem struct {
 	Content    string  `json:"content"`
 	TimeMs     int64   `json:"time_ms"`
 	LikedCount uint32  `json:"liked_count"`
+	Liked      bool    `json:"liked"`
 	ReplyCount uint32  `json:"reply_count"`
 }
 
