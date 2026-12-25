@@ -445,9 +445,14 @@ func (s *Service) Status(ctx context.Context) (contract.AuthSessionStatus, error
 		out.AvatarURL = &avatar
 	}
 	out.VipType = resolveVipType(parsed.Profile.VipType, parsed.Account)
-	if iconURL, label := s.fetchOfficialVipBadge(ctx); iconURL != "" || label != "" {
-		if iconURL != "" {
-			out.VipIconURL = &iconURL
+	if staticURL, dynamicURL, label := s.fetchOfficialVipBadge(ctx); staticURL != "" || dynamicURL != "" || label != "" {
+		if staticURL != "" {
+			out.VipIconURL = &staticURL
+		} else if dynamicURL != "" {
+			out.VipIconURL = &dynamicURL
+		}
+		if dynamicURL != "" {
+			out.VipDynamicIconURL = &dynamicURL
 		}
 		if label != "" {
 			out.VipLabel = &label
@@ -464,10 +469,10 @@ func normalizeHTTPS(raw string) string {
 	return trimmed
 }
 
-func (s *Service) fetchOfficialVipBadge(ctx context.Context) (string, string) {
+func (s *Service) fetchOfficialVipBadge(ctx context.Context) (string, string, string) {
 	statusCode, body, err := s.postWeapi(ctx, pathVipInfoFront, map[string]any{})
 	if err != nil || statusCode < 200 || statusCode >= 300 {
-		return "", ""
+		return "", "", ""
 	}
 	type vipTierInfo struct {
 		VipCode        int    `json:"vipCode"`
@@ -485,31 +490,30 @@ func (s *Service) fetchOfficialVipBadge(ctx context.Context) (string, string) {
 		} `json:"data"`
 	}
 	if json.Unmarshal(body, &env) != nil || env.Code != 200 {
-		return "", ""
+		return "", "", ""
 	}
 	nowMs := time.Now().UnixMilli()
-	pick := func(t vipTierInfo, fallbackLabel string) (string, string) {
+	pick := func(t vipTierInfo, fallbackLabel string) (string, string, string) {
 		if t.ExpireTime <= nowMs && t.VipCode <= 0 {
-			return "", ""
+			return "", "", ""
 		}
-		if url := normalizeHTTPS(t.DynamicIconURL); url != "" {
-			return url, fallbackLabel
+		staticURL := normalizeHTTPS(t.IconURL)
+		dynamicURL := normalizeHTTPS(t.DynamicIconURL)
+		if staticURL != "" || dynamicURL != "" {
+			return staticURL, dynamicURL, fallbackLabel
 		}
-		if url := normalizeHTTPS(t.IconURL); url != "" {
-			return url, fallbackLabel
-		}
-		return "", ""
+		return "", "", ""
 	}
-	if u, l := pick(env.Data.Redplus, "黑胶 SVIP"); u != "" {
-		return u, l
+	if sURL, dURL, l := pick(env.Data.Redplus, "黑胶 SVIP"); sURL != "" || dURL != "" {
+		return sURL, dURL, l
 	}
-	if u, l := pick(env.Data.Associator, "黑胶 VIP"); u != "" {
-		return u, l
+	if sURL, dURL, l := pick(env.Data.Associator, "黑胶 VIP"); sURL != "" || dURL != "" {
+		return sURL, dURL, l
 	}
-	if u, l := pick(env.Data.MusicPackage, "音乐包"); u != "" {
-		return u, l
+	if sURL, dURL, l := pick(env.Data.MusicPackage, "音乐包"); sURL != "" || dURL != "" {
+		return sURL, dURL, l
 	}
-	return "", ""
+	return "", "", ""
 }
 
 func resolveVipType(
