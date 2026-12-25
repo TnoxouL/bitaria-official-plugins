@@ -199,11 +199,13 @@ type ProviderHandshake struct {
 }
 
 type AuthSessionStatus struct {
-	LoggedIn  bool    `json:"logged_in"`
-	UserID    *int64  `json:"user_id"`
-	Nickname  *string `json:"nickname"`
-	AvatarURL *string `json:"avatar_url"`
-	VipType   *int32  `json:"vip_type"`
+	LoggedIn   bool    `json:"logged_in"`
+	UserID     *int64  `json:"user_id"`
+	Nickname   *string `json:"nickname"`
+	AvatarURL  *string `json:"avatar_url"`
+	VipType    *int32  `json:"vip_type"`
+	VipIconURL *string `json:"vip_icon_url,omitempty"`
+	VipLabel   *string `json:"vip_label,omitempty"`
 }
 
 type QrLoginTicket struct {

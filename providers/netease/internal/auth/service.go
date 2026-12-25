@@ -31,6 +31,9 @@ const (
 	pathTokenRefresh = "/weapi/login/token/refresh"
 	pathLogout       = "/weapi/logout"
 	pathDailyTask        = "/weapi/point/dailyTask"
+	pathYunbeiApiSign    = "/api/point/dailyTask"
+	pathYunbeiWeapiSign  = "/weapi/yunbei/sign"
+	pathVipInfoFront     = "/weapi/music-vip-membership/front/vip/info"
 	pathVipSign          = "/weapi/vip-center-bff/task/sign"
 	pathVipCheckinDetail = "/weapi/vipnewcenter/app/level/user/checkin/history/detail"
 	pathVipTaskReward    = "/weapi/vipnewcenter/app/level/task/reward/get"
@@ -199,6 +202,9 @@ func (s *Service) DailySignin(ctx context.Context) (DailySigninResult, error) {
 			alreadySignedCount++
 		}
 	}
+	if yunbeiPts := s.performYunbeiSign(ctx); yunbeiPts > 0 {
+		totalPoints += yunbeiPts
+	}
 	vipSigned := s.performVipCheckin(ctx)
 	if totalPoints > 0 || vipSigned {
 		msg := "每日签到成功"
@@ -231,6 +237,46 @@ func (s *Service) DailySignin(ctx context.Context) (DailySigninResult, error) {
 		VipSigned:     false,
 		Message:       "签到请求已完成",
 	}, nil
+}
+
+func (s *Service) performYunbeiSign(ctx context.Context) int {
+	gained := 0
+	endpoint := s.baseURL + pathYunbeiApiSign
+	if req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader("")); err == nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("User-Agent", desktopUserAgent)
+		req.Header.Set("Referer", defaultUpstreamBaseURL+"/")
+		if resp, err := s.client.Do(req); err == nil {
+			body, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+			_ = resp.Body.Close()
+			var env struct {
+				Code  int `json:"code"`
+				Point int `json:"point"`
+			}
+			if json.Unmarshal(body, &env) == nil && env.Code == 200 {
+				if env.Point > 0 {
+					gained += env.Point
+				} else {
+					gained += 1
+				}
+			}
+		}
+	}
+	if code, body, err := s.postWeapi(ctx, pathYunbeiWeapiSign, map[string]any{}); err == nil &&
+		code >= 200 && code < 300 {
+		var env struct {
+			Code  int `json:"code"`
+			Point int `json:"point"`
+		}
+		if json.Unmarshal(body, &env) == nil && env.Code == 200 {
+			if env.Point > 0 {
+				gained += env.Point
+			} else if gained == 0 {
+				gained += 1
+			}
+		}
+	}
+	return gained
 }
 
 func (s *Service) performVipCheckin(ctx context.Context) bool {
@@ -399,7 +445,71 @@ func (s *Service) Status(ctx context.Context) (contract.AuthSessionStatus, error
 		out.AvatarURL = &avatar
 	}
 	out.VipType = resolveVipType(parsed.Profile.VipType, parsed.Account)
+	if iconURL, label := s.fetchOfficialVipBadge(ctx); iconURL != "" || label != "" {
+		if iconURL != "" {
+			out.VipIconURL = &iconURL
+		}
+		if label != "" {
+			out.VipLabel = &label
+		}
+	}
 	return out, nil
+}
+
+func normalizeHTTPS(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if strings.HasPrefix(trimmed, "http://") {
+		return "https://" + strings.TrimPrefix(trimmed, "http://")
+	}
+	return trimmed
+}
+
+func (s *Service) fetchOfficialVipBadge(ctx context.Context) (string, string) {
+	statusCode, body, err := s.postWeapi(ctx, pathVipInfoFront, map[string]any{})
+	if err != nil || statusCode < 200 || statusCode >= 300 {
+		return "", ""
+	}
+	type vipTierInfo struct {
+		VipCode        int    `json:"vipCode"`
+		ExpireTime     int64  `json:"expireTime"`
+		IconURL        string `json:"iconUrl"`
+		DynamicIconURL string `json:"dynamicIconUrl"`
+	}
+	var env struct {
+		Code int `json:"code"`
+		Data struct {
+			RedVipLevel  int         `json:"redVipLevel"`
+			Redplus      vipTierInfo `json:"redplus"`
+			Associator   vipTierInfo `json:"associator"`
+			MusicPackage vipTierInfo `json:"musicPackage"`
+		} `json:"data"`
+	}
+	if json.Unmarshal(body, &env) != nil || env.Code != 200 {
+		return "", ""
+	}
+	nowMs := time.Now().UnixMilli()
+	pick := func(t vipTierInfo, fallbackLabel string) (string, string) {
+		if t.ExpireTime <= nowMs && t.VipCode <= 0 {
+			return "", ""
+		}
+		if url := normalizeHTTPS(t.DynamicIconURL); url != "" {
+			return url, fallbackLabel
+		}
+		if url := normalizeHTTPS(t.IconURL); url != "" {
+			return url, fallbackLabel
+		}
+		return "", ""
+	}
+	if u, l := pick(env.Data.Redplus, "黑胶 SVIP"); u != "" {
+		return u, l
+	}
+	if u, l := pick(env.Data.Associator, "黑胶 VIP"); u != "" {
+		return u, l
+	}
+	if u, l := pick(env.Data.MusicPackage, "音乐包"); u != "" {
+		return u, l
+	}
+	return "", ""
 }
 
 func resolveVipType(

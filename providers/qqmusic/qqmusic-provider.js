@@ -518,7 +518,15 @@ globalThis.bitariaProvider = {
   authStatus() {
     const raw = (host.secretGet() || "").trim();
     if (!raw) {
-      return { logged_in: false, user_id: null, nickname: null, avatar_url: null, vip_type: null };
+      return {
+        logged_in: false,
+        user_id: null,
+        nickname: null,
+        avatar_url: null,
+        vip_type: null,
+        vip_icon_url: null,
+        vip_label: null,
+      };
     }
     const map = parseCookieString(raw);
     const uinStr = extractUin(raw);
@@ -532,12 +540,53 @@ globalThis.bitariaProvider = {
         nickname = map.ba_nick;
       }
     }
+    let vipType = 0;
+    let vipIconUrl = null;
+    let vipLabel = null;
+    if (hasKey && uinNum && uinNum > 0) {
+      try {
+        const res = host.httpRequest({
+          method: "GET",
+          url:
+            "https://c.y.qq.com/rsc/fcgi-bin/fcg_get_profile_homepage.fcg" +
+            "?format=json&cid=205360838&reqfrom=1&reqtype=0&userid=" +
+            encodeURIComponent(String(uinNum)),
+          headers: {
+            Cookie: raw,
+            Referer: "https://y.qq.com/",
+            "User-Agent": UA,
+          },
+        });
+        if (res && res.status === 200 && res.body) {
+          const parsed = JSON.parse(res.body);
+          const creator = parsed && parsed.data && parsed.data.creator;
+          if (creator) {
+            if (!nickname && creator.nick) nickname = String(creator.nick);
+            const icons = Array.isArray(creator.lvinfo) ? creator.lvinfo : [];
+            for (let i = 0; i < icons.length; i++) {
+              const item = icons[i];
+              const rawIcon = item && (item.iconurl || item.icon_url || item.picurl);
+              if (typeof rawIcon === "string" && rawIcon.trim()) {
+                vipIconUrl = rawIcon.trim().replace(/^http:\/\//i, "https://");
+                vipType = 1;
+                vipLabel = (item && item.title) || "QQ 音乐会员";
+                break;
+              }
+            }
+          }
+        }
+      } catch (_e) {
+        void 0;
+      }
+    }
     return {
       logged_in: hasKey,
       user_id: Number.isFinite(uinNum) && uinNum > 0 ? uinNum : null,
       nickname: nickname || (uinNum ? "QQ 用户 " + uinNum : "已登录 QQ 音乐"),
       avatar_url: uinNum ? "https://q1.qlogo.cn/g?b=qq&nk=" + uinNum + "&s=100" : null,
-      vip_type: 0,
+      vip_type: vipType,
+      vip_icon_url: vipIconUrl,
+      vip_label: vipLabel,
     };
   },
 
