@@ -32,6 +32,7 @@ const (
 	pathTokenRefresh = "/weapi/login/token/refresh"
 	pathLogout       = "/weapi/logout"
 	pathDailyTask        = "/weapi/point/dailyTask"
+	pathYunbeiToday      = "/weapi/yunbei/today"
 	pathYunbeiApiSign    = "/api/point/dailyTask"
 	pathYunbeiWeapiSign  = "/weapi/yunbei/sign"
 	pathVipInfoFront     = "/weapi/music-vip-membership/front/vip/info"
@@ -187,40 +188,42 @@ func (s *Service) Register(srv *rpc.Server) {
 }
 
 func (s *Service) DailySignin(ctx context.Context) (DailySigninResult, error) {
+	yunbeiAlreadySigned := s.isYunbeiSignedToday(ctx)
 	totalPoints := 0
 	alreadySignedCount := 0
-	for _, signType := range []int{0, 1} {
-		statusCode, body, err := s.postWeapi(ctx, pathDailyTask, map[string]any{
-			"type": signType,
-		})
-		if err != nil {
-			continue
+	if yunbeiAlreadySigned {
+		alreadySignedCount++
+	} else {
+		for _, signType := range []int{0, 1} {
+			statusCode, body, err := s.postWeapi(ctx, pathDailyTask, map[string]any{
+				"type": signType,
+			})
+			if err != nil || statusCode < 200 || statusCode >= 300 {
+				continue
+			}
+			var env struct {
+				Code  int    `json:"code"`
+				Point int    `json:"point"`
+				Msg   string `json:"msg"`
+			}
+			if err := json.Unmarshal(body, &env); err != nil {
+				continue
+			}
+			if env.Code == 200 {
+				totalPoints += env.Point
+			} else if env.Code == -2 {
+				alreadySignedCount++
+			}
 		}
-		if statusCode < 200 || statusCode >= 300 {
-			continue
+		if yunbeiPts := s.performYunbeiSign(ctx); yunbeiPts > 0 {
+			totalPoints += yunbeiPts
 		}
-		var env struct {
-			Code  int    `json:"code"`
-			Point int    `json:"point"`
-			Msg   string `json:"msg"`
-		}
-		if err := json.Unmarshal(body, &env); err != nil {
-			continue
-		}
-		if env.Code == 200 {
-			totalPoints += env.Point
-		} else if env.Code == -2 {
-			alreadySignedCount++
-		}
-	}
-	if yunbeiPts := s.performYunbeiSign(ctx); yunbeiPts > 0 {
-		totalPoints += yunbeiPts
 	}
 	vipSigned := s.performVipCheckin(ctx)
 	if totalPoints > 0 || vipSigned {
-		msg := "每日签到成功"
+		msg := "每日云贝签到成功"
 		if vipSigned && totalPoints > 0 {
-			msg = "每日签到与黑胶乐签成功"
+			msg = "每日云贝签到与黑胶乐签成功"
 		} else if vipSigned {
 			msg = "黑胶 VIP 乐签成功"
 		}
@@ -242,12 +245,38 @@ func (s *Service) DailySignin(ctx context.Context) (DailySigninResult, error) {
 		}, nil
 	}
 	return DailySigninResult{
-		Ok:            true,
-		AlreadySigned: true,
+		Ok:            false,
+		AlreadySigned: false,
 		Points:        0,
 		VipSigned:     false,
-		Message:       "签到请求已完成",
+		Message:       "云贝签到未成功，请稍后重试",
 	}, nil
+}
+
+func (s *Service) isYunbeiSignedToday(ctx context.Context) bool {
+	code, body, err := s.postWeapi(ctx, pathYunbeiToday, map[string]any{})
+	if err != nil || code < 200 || code >= 300 {
+		return false
+	}
+	var env struct {
+		Code int `json:"code"`
+		Data any `json:"data"`
+	}
+	if json.Unmarshal(body, &env) != nil || env.Code != 200 {
+		return false
+	}
+	if b, ok := env.Data.(bool); ok {
+		return b
+	}
+	if m, ok := env.Data.(map[string]any); ok {
+		if b, ok := m["mobileSign"].(bool); ok && b {
+			return true
+		}
+		if b, ok := m["pcSign"].(bool); ok && b {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) performYunbeiSign(ctx context.Context) int {
