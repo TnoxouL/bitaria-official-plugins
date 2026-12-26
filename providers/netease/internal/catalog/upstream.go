@@ -186,6 +186,7 @@ type upstreamCaller interface {
 	) ([]byte, error)
 	ltSyncPlaylistGet(ctx context.Context, roomID string) ([]byte, error)
 	ltEnd(ctx context.Context, roomID string) ([]byte, error)
+	postRawEapi(ctx context.Context, eapiPath, signKey string, params map[string]string) ([]byte, error)
 }
 
 func lyricV1FormParams(id string) map[string]string {
@@ -400,6 +401,15 @@ func (u *defaultNeteaseUpstream) postEapi(
 		}
 	}
 	return u.postEncrypted(ctx, origin+endpointPath, encrypted, extraCookies)
+}
+
+func (u *defaultNeteaseUpstream) postRawEapi(
+	ctx context.Context,
+	eapiPath string,
+	signKey string,
+	params map[string]string,
+) ([]byte, error) {
+	return u.postEapi(ctx, defaultMainOrigin, eapiPath, signKey, params)
 }
 
 func (u *defaultNeteaseUpstream) search(
@@ -800,6 +810,15 @@ func (u *httpUpstream) cloudLyric(
 		"lv":     "-1",
 		"kv":     "-1",
 	})
+}
+
+func (u *httpUpstream) postRawEapi(
+	ctx context.Context,
+	eapiPath string,
+	_ string,
+	params map[string]string,
+) ([]byte, error) {
+	return u.postForm(ctx, defaultMainOrigin, eapiPath, params)
 }
 
 func formatUint32(v uint32) string {

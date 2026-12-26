@@ -125,6 +125,14 @@ func (s *Service) Register(srv *rpc.Server) {
 	srv.Register("listen_together.sync_list_command", s.handleListenTogetherSyncListCommand)
 	srv.Register("listen_together.sync_playlist_get", s.handleListenTogetherSyncPlaylistGet)
 	srv.Register("listen_together.end", s.handleListenTogetherEnd)
+	srv.Register("listen_together.multi_status", s.handleMultiLtStatus)
+	srv.Register("listen_together.multi_create", s.handleMultiLtCreate)
+	srv.Register("listen_together.multi_join", s.handleMultiLtJoin)
+	srv.Register("listen_together.multi_heartbeat", s.handleMultiLtHeartbeat)
+	srv.Register("listen_together.multi_operate", s.handleMultiLtOperate)
+	srv.Register("listen_together.multi_exit", s.handleMultiLtExit)
+	srv.Register("listen_together.multi_chat_history", s.handleMultiLtChatHistory)
+	srv.Register("listen_together.multi_chat_send", s.handleMultiLtChatSend)
 }
 
 type SearchParams struct {
