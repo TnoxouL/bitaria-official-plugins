@@ -367,10 +367,10 @@ func (u *defaultNeteaseUpstream) postEapi(
 
 	now := time.Now()
 	header := map[string]string{
-		"osver":       "17.4.1",
+		"osver":       "Microsoft-Windows-10-Professional-build-22631-64bit",
 		"deviceId":    sDeviceID,
-		"appver":      "",
-		"versioncode": "140",
+		"appver":      "3.0.18.203152",
+		"versioncode": "3000018",
 		"mobilename":  "",
 		"buildver":    strconv.FormatInt(now.Unix(), 10),
 		"resolution":  "1920x1080",

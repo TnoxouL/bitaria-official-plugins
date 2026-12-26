@@ -72,16 +72,26 @@ func NewSessionCookieJar() *SessionCookieJar {
 	return jar
 }
 
+func NewSessionCookieJarWithDeviceID(deviceID string) *SessionCookieJar {
+	jar := &SessionCookieJar{}
+	jar.mu.Lock()
+	jar.resetStoreLocked()
+	jar.ensureSDeviceIDLocked(deviceID)
+	jar.mu.Unlock()
+	return jar
+}
+
 func InitGlobalJar() *SessionCookieJar {
 	globalJarOnce.Do(func() {
 		if util.HTTPClientTimeout <= 0 {
 			util.HTTPClientTimeout = 15 * time.Second
 		}
-		jar := NewSessionCookieJar()
+		persistedID := ResolvePersistentDeviceID("")
+		jar := NewSessionCookieJarWithDeviceID(persistedID)
 		util.SetGlobalCookieJar(jar)
 		if strings.TrimSpace(util.CheckSDeviceId(jar)) == "" {
 			jar.mu.Lock()
-			jar.ensureSDeviceIDLocked(util.GenerateSDeviceId())
+			jar.ensureSDeviceIDLocked(persistedID)
 			jar.mu.Unlock()
 		}
 		_ = util.GetGlobalCookieJar()
