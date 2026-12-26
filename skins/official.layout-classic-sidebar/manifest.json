@@ -1,7 +1,7 @@
 {
   "id": "official.layout-classic-sidebar",
   "name": "经典三段式布局（官方布局插件）",
-  "version": "0.7.0",
+  "version": "1.0.0",
   "apiVersion": "1",
   "kind": "slot",
   "slots": ["mainShell"],

@@ -73,13 +73,15 @@ EOF
   build_netease_target "macos-x86_64" "darwin" "amd64" "bitaria-ncm-bridge"
 elif [[ "${PLUGIN_ID}" == "official.provider-qqmusic" ]]; then
   dir="${STAGE_DIR}/qqmusic"
-  mkdir -p "${dir}"
+  mkdir -p "${dir}/assets"
   cp -f "${ROOT_DIR}/providers/qqmusic/qqmusic-provider.js" "${dir}/qqmusic-provider.js"
+  cp -f "${ROOT_DIR}/covers/official.provider-qqmusic.webp" "${dir}/assets/cover.webp"
   sed "s/\"version\": \"[^\"]*\"/\"version\": \"${VERSION}\"/" \
     "${ROOT_DIR}/providers/qqmusic/manifest.json" > "${dir}/manifest.json"
   (
     cd "${dir}"
-    zip -9 -q "${OUT_DIR}/bitaria-provider-qqmusic-${VERSION}.zip" manifest.json qqmusic-provider.js
+    zip -9 -q -r "${OUT_DIR}/bitaria-provider-qqmusic-${VERSION}.zip" \
+      manifest.json qqmusic-provider.js assets/cover.webp
   )
 else
   echo "Unsupported single plugin id: ${PLUGIN_ID}" >&2
