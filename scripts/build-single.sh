@@ -32,6 +32,45 @@ elif [[ -d "${ROOT_DIR}/features/${PLUGIN_ID}" ]]; then
     cd "${dir}"
     zip -9 -q "${OUT_DIR}/bitaria-feature-${PLUGIN_ID}-${VERSION}.zip" ./*
   )
+elif [[ "${PLUGIN_ID}" == "official.provider-netease" ]]; then
+  build_netease_target() {
+    local plat="$1" goos="$2" goarch="$3" bin_name="$4"
+    local dir="${STAGE_DIR}/netease-${plat}"
+    mkdir -p "${dir}/assets"
+    (
+      cd "${ROOT_DIR}/providers/netease"
+      GOOS="${goos}" GOARCH="${goarch}" CGO_ENABLED=0 \
+        go build -trimpath -ldflags="-s -w" \
+        -o "${dir}/${bin_name}" \
+        ./cmd/bitaria-ncm-bridge
+    )
+    cp -f "${ROOT_DIR}/covers/official.provider-netease.webp" "${dir}/assets/cover.webp"
+    cat > "${dir}/manifest.json" <<EOF
+{
+  "id": "official.provider-netease",
+  "provider_id": "netease",
+  "name": "BitAria NetEase Provider Bridge",
+  "display_name": "网易云音乐",
+  "version": "${VERSION}",
+  "platform": "${plat}",
+  "entry": "${bin_name}",
+  "repo": "https://github.com/TnoxouL/bitaria-official-plugins",
+  "cover": "assets/cover.webp",
+  "accent_color": "#e11d48",
+  "scan_hint": "请使用网易云音乐 App 扫描二维码"
+}
+EOF
+    (
+      cd "${dir}"
+      zip -9 -q -r "${OUT_DIR}/bitaria-provider-netease-${VERSION}-${plat}.zip" \
+        manifest.json "${bin_name}" assets/cover.webp
+    )
+  }
+  (cd "${ROOT_DIR}/providers/netease" && go test -count=1 ./...)
+  build_netease_target "windows-x64" "windows" "amd64" "bitaria-ncm-bridge.exe"
+  build_netease_target "linux-x64" "linux" "amd64" "bitaria-ncm-bridge"
+  build_netease_target "macos-arm64" "darwin" "arm64" "bitaria-ncm-bridge"
+  build_netease_target "macos-x86_64" "darwin" "amd64" "bitaria-ncm-bridge"
 elif [[ "${PLUGIN_ID}" == "official.provider-qqmusic" ]]; then
   dir="${STAGE_DIR}/qqmusic"
   mkdir -p "${dir}"
