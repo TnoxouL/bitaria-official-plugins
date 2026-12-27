@@ -1018,6 +1018,7 @@ func (s *Service) handleHotTopics(ctx context.Context, params json.RawMessage) (
 	raw, err := s.upstream.postRawWeapi(ctx, pathHotTopics, map[string]string{
 		"limit":  formatUint32(limit),
 		"offset": "0",
+		"order":  "true",
 	})
 	if err != nil {
 		return nil, err
@@ -1028,12 +1029,21 @@ func (s *Service) handleHotTopics(ctx context.Context, params json.RawMessage) (
 			Title            string `json:"title"`
 			ParticipateCount int64  `json:"participateCount"`
 		} `json:"hot"`
+		Data []struct {
+			ActID            flexID `json:"actId"`
+			Title            string `json:"title"`
+			ParticipateCount int64  `json:"participateCount"`
+		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		return nil, rpc.NewError(contract.ErrCodeUpstreamInvalidResponse, "invalid hot topics response")
 	}
-	topics := make([]HotTopicItem, 0, len(resp.Hot))
-	for _, h := range resp.Hot {
+	items := resp.Hot
+	if len(items) == 0 {
+		items = resp.Data
+	}
+	topics := make([]HotTopicItem, 0, len(items))
+	for _, h := range items {
 		title := strings.TrimSpace(h.Title)
 		if title == "" {
 			continue
