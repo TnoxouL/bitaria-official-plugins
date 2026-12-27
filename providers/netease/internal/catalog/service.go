@@ -157,6 +157,7 @@ func (s *Service) Register(srv *rpc.Server) {
 	srv.Register("catalog.search_topics", s.handleSearchTopics)
 	srv.Register("catalog.emojis", s.handleEmojis)
 	srv.Register("track.online_count", s.handleTrackOnlineCount)
+	srv.Register("track.online_listeners", s.handleTrackOnlineListeners)
 }
 
 type SearchParams struct {

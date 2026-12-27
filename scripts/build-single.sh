@@ -36,7 +36,7 @@ elif [[ "${PLUGIN_ID}" == "official.provider-netease" ]]; then
   build_netease_target() {
     local plat="$1" goos="$2" goarch="$3" bin_name="$4"
     local dir="${STAGE_DIR}/netease-${plat}"
-    mkdir -p "${dir}/assets"
+    mkdir -p "${dir}/assets" "${dir}/ui"
     (
       cd "${ROOT_DIR}/providers/netease"
       GOOS="${goos}" GOARCH="${goarch}" CGO_ENABLED=0 \
@@ -45,6 +45,7 @@ elif [[ "${PLUGIN_ID}" == "official.provider-netease" ]]; then
         ./cmd/bitaria-ncm-bridge
     )
     cp -f "${ROOT_DIR}/covers/official.provider-netease.webp" "${dir}/assets/cover.webp"
+    cp -f "${ROOT_DIR}/providers/netease/ui/listen-together.js" "${dir}/ui/listen-together.js"
     cat > "${dir}/manifest.json" <<EOF
 {
   "id": "official.provider-netease",
@@ -54,6 +55,9 @@ elif [[ "${PLUGIN_ID}" == "official.provider-netease" ]]; then
   "version": "${VERSION}",
   "platform": "${plat}",
   "entry": "${bin_name}",
+  "ui_entries": {
+    "listenTogether": "ui/listen-together.js"
+  },
   "repo": "https://github.com/TnoxouL/bitaria-official-plugins",
   "cover": "assets/cover.webp",
   "accent_color": "#e11d48",
@@ -63,7 +67,7 @@ EOF
     (
       cd "${dir}"
       zip -9 -q -r "${OUT_DIR}/bitaria-provider-netease-${VERSION}-${plat}.zip" \
-        manifest.json "${bin_name}" assets/cover.webp
+        manifest.json "${bin_name}" assets/cover.webp ui/listen-together.js
     )
   }
   (cd "${ROOT_DIR}/providers/netease" && go test -count=1 ./...)

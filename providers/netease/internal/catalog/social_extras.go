@@ -20,8 +20,12 @@ const (
 	keyTopicRcmdEapi    = "/api/act/topic/rcmd/part"
 	pathTopicSearchEapi = "/eapi/v1/search/topic/get"
 	keyTopicSearchEapi  = "/api/v1/search/topic/get"
-	pathSongOnlineEapi  = "/eapi/pl/count/song/onlineUser"
-	keySongOnlineEapi   = "/api/pl/count/song/onlineUser"
+	pathSongOnlineEapi   = "/eapi/pl/count/song/onlineUser"
+	keySongOnlineEapi    = "/api/pl/count/song/onlineUser"
+	pathSongMatchList    = "/eapi/listen/together/song/match/info/list"
+	keySongMatchList     = "/api/listen/together/song/match/info/list"
+	pathFollowRcmdList   = "/eapi/follow/listen/room/rcmd/list"
+	keyFollowRcmdList    = "/api/follow/listen/room/rcmd/list"
 )
 
 type OfficialEmojiItem struct {
@@ -302,4 +306,183 @@ func (s *Service) handleTrackOnlineCount(ctx context.Context, params json.RawMes
 		IntervalSeconds: interval,
 		Show:            show,
 	}, nil
+}
+
+type OnlineListenerItem struct {
+	UserID    string   `json:"user_id"`
+	Nickname  string   `json:"nickname"`
+	AvatarURL string   `json:"avatar_url"`
+	Tags      []string `json:"tags"`
+	RoomID    string   `json:"room_id,omitempty"`
+	InRoom    bool     `json:"in_room"`
+}
+
+func extractListenerItems(raw []byte) []OnlineListenerItem {
+	var root map[string]any
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return nil
+	}
+	var rawList []any
+	collectList := func(v any) {
+		if arr, ok := v.([]any); ok && len(arr) > len(rawList) {
+			rawList = arr
+		}
+	}
+	if data, ok := root["data"].(map[string]any); ok {
+		for _, k := range []string{"list", "users", "matchList", "matchInfoList", "roomList", "rcmdList", "items"} {
+			collectList(data[k])
+		}
+	} else {
+		collectList(root["data"])
+	}
+	for _, k := range []string{"list", "users", "matchList", "roomList"} {
+		collectList(root[k])
+	}
+	out := make([]OnlineListenerItem, 0, len(rawList))
+	seen := make(map[string]struct{}, len(rawList))
+	for _, entry := range rawList {
+		m, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		userObj := m
+		for _, uk := range []string{"user", "userInfo", "creator", "host", "owner", "profile"} {
+			if sub, ok := m[uk].(map[string]any); ok {
+				userObj = sub
+				break
+			}
+		}
+		uid := anyToCleanID(userObj["userId"])
+		if uid == "" {
+			uid = anyToCleanID(userObj["uid"])
+		}
+		if uid == "" {
+			uid = anyToCleanID(m["userId"])
+		}
+		if uid == "" {
+			continue
+		}
+		if _, dup := seen[uid]; dup {
+			continue
+		}
+		nick := strings.TrimSpace(anyToString(userObj["nickname"]))
+		if nick == "" {
+			nick = strings.TrimSpace(anyToString(userObj["nickName"]))
+		}
+		avatar := strings.TrimSpace(anyToString(userObj["avatarUrl"]))
+		if avatar == "" {
+			avatar = strings.TrimSpace(anyToString(userObj["avatar"]))
+		}
+		var tags []string
+		addTag := func(s string) {
+			s = strings.TrimSpace(s)
+			if s == "" || len(tags) >= 2 {
+				return
+			}
+			for _, ex := range tags {
+				if ex == s {
+					return
+				}
+			}
+			tags = append(tags, s)
+		}
+		for _, tk := range []string{"recommendReason", "reason", "subTitle", "desc", "tagText", "matchReason", "label"} {
+			addTag(anyToString(m[tk]))
+		}
+		if arr, ok := m["tags"].([]any); ok {
+			for _, t := range arr {
+				if ts, ok := t.(string); ok {
+					addTag(ts)
+				} else if tm, ok := t.(map[string]any); ok {
+					addTag(anyToString(tm["text"]))
+					addTag(anyToString(tm["name"]))
+				}
+			}
+		}
+		if arr, ok := m["labels"].([]any); ok {
+			for _, t := range arr {
+				if ts, ok := t.(string); ok {
+					addTag(ts)
+				} else if tm, ok := t.(map[string]any); ok {
+					addTag(anyToString(tm["text"]))
+				}
+			}
+		}
+		roomID := anyToCleanID(m["roomId"])
+		if roomID == "" {
+			if rm, ok := m["roomInfo"].(map[string]any); ok {
+				roomID = anyToCleanID(rm["roomId"])
+			}
+		}
+		seen[uid] = struct{}{}
+		out = append(out, OnlineListenerItem{
+			UserID:    uid,
+			Nickname:  nick,
+			AvatarURL: avatar,
+			Tags:      tags,
+			RoomID:    roomID,
+			InRoom:    roomID != "",
+		})
+	}
+	return out
+}
+
+func anyToString(v any) string {
+	switch val := v.(type) {
+	case string:
+		return val
+	default:
+		return ""
+	}
+}
+
+func anyToCleanID(v any) string {
+	switch val := v.(type) {
+	case string:
+		return strings.TrimSpace(val)
+	case float64:
+		if val > 0 {
+			return fmt.Sprintf("%.0f", val)
+		}
+	case int64:
+		if val > 0 {
+			return fmt.Sprintf("%d", val)
+		}
+	}
+	return ""
+}
+
+func (s *Service) handleTrackOnlineListeners(ctx context.Context, params json.RawMessage) (any, error) {
+	var req struct {
+		TrackID string `json:"track_id"`
+		ID      string `json:"id"`
+	}
+	if err := decodeOptionalObjectParams(params, &req); err != nil {
+		return nil, err
+	}
+	id := strings.TrimSpace(req.TrackID)
+	if id == "" {
+		id = strings.TrimSpace(req.ID)
+	}
+	if id == "" {
+		return map[string]any{"listeners": []OnlineListenerItem{}}, nil
+	}
+	var items []OnlineListenerItem
+	if raw, err := s.upstream.postRawEapi(ctx, pathSongMatchList, keySongMatchList, map[string]string{
+		"songId": id,
+	}); err == nil {
+		items = extractListenerItems(raw)
+	}
+	if len(items) == 0 {
+		if raw, err := s.upstream.postRawEapi(ctx, pathFollowRcmdList, keyFollowRcmdList, map[string]string{
+			"songId": id,
+			"limit":  "12",
+		}); err == nil {
+			items = extractListenerItems(raw)
+		}
+	}
+	if items == nil {
+		items = []OnlineListenerItem{}
+	}
+	return map[string]any{"listeners": items}, nil
 }
