@@ -26,19 +26,19 @@ const (
 	desktopUserAgent       = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " +
 		"AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 Edg/124.0.0.0"
 
-	pathQrUnikey     = "/weapi/login/qrcode/unikey"
-	pathQrClientPoll = "/weapi/login/qrcode/client/login"
-	pathAccountGet   = "/weapi/nuser/account/get"
-	pathTokenRefresh = "/weapi/login/token/refresh"
-	pathLogout       = "/weapi/logout"
-	pathDailyTask        = "/weapi/point/dailyTask"
-	pathYunbeiToday      = "/weapi/yunbei/today"
-	pathYunbeiApiSign    = "/api/point/dailyTask"
-	pathYunbeiWeapiSign  = "/weapi/yunbei/sign"
-	pathVipInfoFront     = "/weapi/music-vip-membership/front/vip/info"
-	pathVipSign          = "/weapi/vip-center-bff/task/sign"
-	pathVipCheckinDetail = "/weapi/vipnewcenter/app/level/user/checkin/history/detail"
-	pathVipTaskReward    = "/weapi/vipnewcenter/app/level/task/reward/get"
+	pathQrUnikey            = "/weapi/login/qrcode/unikey"
+	pathQrClientPoll        = "/weapi/login/qrcode/client/login"
+	pathAccountGet          = "/weapi/nuser/account/get"
+	pathTokenRefresh        = "/weapi/login/token/refresh"
+	pathLogout              = "/weapi/logout"
+	pathDailyTask           = "/weapi/point/dailyTask"
+	pathYunbeiUserInfo      = "/weapi/v1/user/info"
+	pathYunbeiTodayGet      = "/weapi/point/today/get"
+	pathYunbeiPointmallSign = "/weapi/pointmall/user/sign"
+	pathVipInfoFront        = "/weapi/music-vip-membership/front/vip/info"
+	pathVipSign             = "/weapi/vip-center-bff/task/sign"
+	pathVipCheckinDetail    = "/weapi/vipnewcenter/app/level/user/checkin/history/detail"
+	pathVipTaskReward       = "/weapi/vipnewcenter/app/level/task/reward/get"
 )
 
 var canonicalNeteaseOrigin = mustParseOrigin(defaultUpstreamBaseURL)
@@ -188,44 +188,42 @@ func (s *Service) Register(srv *rpc.Server) {
 }
 
 func (s *Service) DailySignin(ctx context.Context) (DailySigninResult, error) {
-	yunbeiAlreadySigned := s.isYunbeiSignedToday(ctx)
-	totalPoints := 0
-	alreadySignedCount := 0
-	if yunbeiAlreadySigned {
-		alreadySignedCount++
-	} else {
-		for _, signType := range []int{0, 1} {
-			statusCode, body, err := s.postWeapi(ctx, pathDailyTask, map[string]any{
-				"type": signType,
-			})
-			if err != nil || statusCode < 200 || statusCode >= 300 {
-				continue
-			}
-			var env struct {
-				Code  int    `json:"code"`
-				Point int    `json:"point"`
-				Msg   string `json:"msg"`
-			}
-			if err := json.Unmarshal(body, &env); err != nil {
-				continue
-			}
-			if env.Code == 200 {
-				totalPoints += env.Point
-			} else if env.Code == -2 {
-				alreadySignedCount++
-			}
+	yunbeiPoints, yunbeiAlready := s.performPointmallYunbeiSign(ctx)
+	dailyPoints := 0
+	dailyAlready := 0
+
+	for _, signType := range []int{0, 1} {
+		statusCode, body, err := s.postWeapi(ctx, pathDailyTask, map[string]any{
+			"type": signType,
+		})
+		if err != nil || statusCode < 200 || statusCode >= 300 {
+			continue
 		}
-		if yunbeiPts := s.performYunbeiSign(ctx); yunbeiPts > 0 {
-			totalPoints += yunbeiPts
+		var env struct {
+			Code  int    `json:"code"`
+			Point int    `json:"point"`
+			Msg   string `json:"msg"`
+		}
+		if err := json.Unmarshal(body, &env); err != nil {
+			continue
+		}
+		if env.Code == 200 && env.Point > 0 {
+			dailyPoints += env.Point
+		} else if env.Code == -2 {
+			dailyAlready++
 		}
 	}
-	vipSigned := s.performVipCheckin(ctx)
-	if totalPoints > 0 || vipSigned {
+
+	if yunbeiPoints == 0 && !yunbeiAlready {
+		yunbeiAlready = s.isYunbeiSignedToday(ctx)
+	}
+
+	totalPoints := yunbeiPoints + dailyPoints
+	if totalPoints > 0 {
+		vipSigned := s.performVipCheckin(ctx)
 		msg := "每日云贝签到成功"
-		if vipSigned && totalPoints > 0 {
+		if vipSigned {
 			msg = "每日云贝签到与黑胶乐签成功"
-		} else if vipSigned {
-			msg = "黑胶 VIP 乐签成功"
 		}
 		return DailySigninResult{
 			Ok:            true,
@@ -235,7 +233,8 @@ func (s *Service) DailySignin(ctx context.Context) (DailySigninResult, error) {
 			Message:       msg,
 		}, nil
 	}
-	if alreadySignedCount > 0 {
+
+	if yunbeiAlready || dailyAlready > 0 {
 		return DailySigninResult{
 			Ok:            true,
 			AlreadySigned: true,
@@ -244,6 +243,7 @@ func (s *Service) DailySignin(ctx context.Context) (DailySigninResult, error) {
 			Message:       "今日已签到",
 		}, nil
 	}
+
 	return DailySigninResult{
 		Ok:            false,
 		AlreadySigned: false,
@@ -253,70 +253,71 @@ func (s *Service) DailySignin(ctx context.Context) (DailySigninResult, error) {
 	}, nil
 }
 
-func (s *Service) isYunbeiSignedToday(ctx context.Context) bool {
-	code, body, err := s.postWeapi(ctx, pathYunbeiToday, map[string]any{})
+func (s *Service) performPointmallYunbeiSign(ctx context.Context) (int, bool) {
+	code, body, err := s.postWeapi(ctx, pathYunbeiPointmallSign, map[string]any{})
 	if err != nil || code < 200 || code >= 300 {
-		return false
+		return 0, false
 	}
 	var env struct {
-		Code int `json:"code"`
-		Data any `json:"data"`
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+		Msg     string `json:"msg"`
+		Data    struct {
+			Sign      bool `json:"sign"`
+			YunbeiNum int  `json:"yunbeiNum"`
+		} `json:"data"`
 	}
-	if json.Unmarshal(body, &env) != nil || env.Code != 200 {
-		return false
+	if json.Unmarshal(body, &env) != nil {
+		return 0, false
 	}
-	if b, ok := env.Data.(bool); ok {
-		return b
-	}
-	if m, ok := env.Data.(map[string]any); ok {
-		if b, ok := m["mobileSign"].(bool); ok && b {
-			return true
+	if env.Code == 200 {
+		if env.Data.Sign {
+			pts := env.Data.YunbeiNum
+			if pts <= 0 {
+				pts = 1
+			}
+			return pts, false
 		}
-		if b, ok := m["pcSign"].(bool); ok && b {
-			return true
-		}
+		return 0, true
 	}
-	return false
+	if env.Code == -2 || strings.Contains(env.Message+env.Msg, "已签到") {
+		return 0, true
+	}
+	return 0, false
 }
 
-func (s *Service) performYunbeiSign(ctx context.Context) int {
-	gained := 0
-	endpoint := s.baseURL + pathYunbeiApiSign
-	if req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader("")); err == nil {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set("User-Agent", desktopUserAgent)
-		req.Header.Set("Referer", defaultUpstreamBaseURL+"/")
-		if resp, err := s.client.Do(req); err == nil {
-			body, _ := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
-			_ = resp.Body.Close()
-			var env struct {
-				Code  int `json:"code"`
-				Point int `json:"point"`
+func (s *Service) isYunbeiSignedToday(ctx context.Context) bool {
+	if code, body, err := s.postWeapi(ctx, pathYunbeiTodayGet, map[string]any{}); err == nil &&
+		code >= 200 && code < 300 {
+		var env struct {
+			Code int `json:"code"`
+			Data any `json:"data"`
+		}
+		if json.Unmarshal(body, &env) == nil && env.Code == 200 {
+			if b, ok := env.Data.(bool); ok && b {
+				return true
 			}
-			if json.Unmarshal(body, &env) == nil && env.Code == 200 {
-				if env.Point > 0 {
-					gained += env.Point
-				} else {
-					gained += 1
+			if m, ok := env.Data.(map[string]any); ok {
+				for _, key := range []string{"todaySignedIn", "signed", "mobileSign", "pcSign"} {
+					if b, ok := m[key].(bool); ok && b {
+						return true
+					}
 				}
 			}
 		}
 	}
-	if code, body, err := s.postWeapi(ctx, pathYunbeiWeapiSign, map[string]any{}); err == nil &&
+	if code, body, err := s.postWeapi(ctx, pathYunbeiUserInfo, map[string]any{}); err == nil &&
 		code >= 200 && code < 300 {
 		var env struct {
-			Code  int `json:"code"`
-			Point int `json:"point"`
+			Code       int  `json:"code"`
+			MobileSign bool `json:"mobileSign"`
+			PCSign     bool `json:"pcSign"`
 		}
-		if json.Unmarshal(body, &env) == nil && env.Code == 200 {
-			if env.Point > 0 {
-				gained += env.Point
-			} else if gained == 0 {
-				gained += 1
-			}
+		if json.Unmarshal(body, &env) == nil && env.Code == 200 && (env.MobileSign || env.PCSign) {
+			return true
 		}
 	}
-	return gained
+	return false
 }
 
 func (s *Service) performVipCheckin(ctx context.Context) bool {
@@ -325,8 +326,12 @@ func (s *Service) performVipCheckin(ctx context.Context) bool {
 	if err == nil && statusCode >= 200 && statusCode < 300 {
 		var env struct {
 			Code int `json:"code"`
+			Data struct {
+				Success     bool `json:"success"`
+				AlreadySign bool `json:"alreadySign"`
+			} `json:"data"`
 		}
-		if json.Unmarshal(body, &env) == nil && env.Code == 200 {
+		if json.Unmarshal(body, &env) == nil && env.Code == 200 && env.Data.Success && !env.Data.AlreadySign {
 			signed = true
 		}
 	}
