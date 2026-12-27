@@ -133,6 +133,22 @@ func (s *Service) Register(srv *rpc.Server) {
 	srv.Register("listen_together.multi_exit", s.handleMultiLtExit)
 	srv.Register("listen_together.multi_chat_history", s.handleMultiLtChatHistory)
 	srv.Register("listen_together.multi_chat_send", s.handleMultiLtChatSend)
+	srv.Register("track.chorus", s.handleTrackChorus)
+	srv.Register("track.red_count", s.handleTrackRedCount)
+	srv.Register("track.wiki", s.handleTrackWiki)
+	srv.Register("catalog.cloud_delete", s.handleCloudDelete)
+	srv.Register("catalog.cloud_match", s.handleCloudMatch)
+	srv.Register("album.subscribe", s.handleAlbumSubscribe)
+	srv.Register("artist.subscribe", s.handleArtistSubscribe)
+	srv.Register("catalog.subscribed_albums", s.handleSubscribedAlbums)
+	srv.Register("catalog.subscribed_artists", s.handleSubscribedArtists)
+	srv.Register("catalog.play_record", s.handlePlayRecord)
+	srv.Register("catalog.search_suggest", s.handleSearchSuggest)
+	srv.Register("catalog.search_hot", s.handleSearchHot)
+	srv.Register("catalog.simi_tracks", s.handleSimiTracks)
+	srv.Register("catalog.highquality_playlists", s.handleHighqualityPlaylists)
+	srv.Register("comment.delete", s.handleCommentDelete)
+	srv.Register("comment.reply", s.handleCommentReply)
 }
 
 type SearchParams struct {
