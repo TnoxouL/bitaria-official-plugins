@@ -24,6 +24,12 @@ func TestTrackChorusAndExtras(t *testing.T) {
 			_, _ = w.Write([]byte(`{"code":200,"data":[{"searchWord":"夜曲","score":99999,"content":"经典","iconType":1}]}`))
 		case pathCommentReply:
 			_, _ = w.Write([]byte(`{"code":200,"comment":{"commentId":88888}}`))
+		case pathSearch:
+			_, _ = w.Write([]byte(`{"code":200,"result":{"userprofileCount":1,"userprofiles":[` +
+				`{"userId":9527,"nickname":"AkiraTester","avatarUrl":"https://p1.example/a.jpg",` +
+				`"signature":"Hi-Res lover","gender":1,"followed":false,"playlistCount":5,"followeds":42}]}}`))
+		case pathUserFollowBase + "9527":
+			_, _ = w.Write([]byte(`{"code":200}`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -80,5 +86,24 @@ func TestTrackChorusAndExtras(t *testing.T) {
 	replyMap := replyAny.(map[string]any)
 	if replyMap["ok"] != true || replyMap["comment_id"] != "88888" {
 		t.Fatalf("unexpected comment reply: %+v", replyMap)
+	}
+
+	usersAny, err := svc.handleSearchUsers(ctx, json.RawMessage(`{"keyword":"Akira","limit":10}`))
+	if err != nil {
+		t.Fatalf("handleSearchUsers error: %v", err)
+	}
+	usersMap := usersAny.(map[string]any)
+	users := usersMap["users"].([]SearchUserItem)
+	if len(users) != 1 || users[0].UserID != "9527" || users[0].Nickname != "AkiraTester" {
+		t.Fatalf("unexpected search users: %+v", users)
+	}
+
+	followAny, err := svc.handleUserFollow(ctx, json.RawMessage(`{"user_id":"9527","follow":true}`))
+	if err != nil {
+		t.Fatalf("handleUserFollow error: %v", err)
+	}
+	followMap := followAny.(map[string]any)
+	if followMap["ok"] != true || followMap["followed"] != true {
+		t.Fatalf("unexpected user follow: %+v", followMap)
 	}
 }

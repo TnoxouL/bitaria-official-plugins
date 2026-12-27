@@ -11,25 +11,27 @@ import (
 )
 
 const (
-	pathTrackChorus     = "/weapi/song/chorus"
-	pathTrackRedCount   = "/weapi/song/red/count"
-	pathTrackWikiEapi   = "/eapi/song/wiki/summary/get"
-	keyTrackWikiEapi    = "/api/song/wiki/summary/get"
-	pathCloudDelete     = "/weapi/cloud/del"
-	pathCloudMatch      = "/weapi/cloud/match"
-	pathAlbumSub        = "/weapi/album/sub"
-	pathAlbumUnsub      = "/weapi/album/unsub"
-	pathArtistSub       = "/weapi/artist/sub"
-	pathArtistUnsub     = "/weapi/artist/unsub"
-	pathSubbedAlbums    = "/weapi/album/sublist"
-	pathSubbedArtists   = "/weapi/artist/sublist"
-	pathPlayRecord      = "/weapi/v1/play/record"
-	pathSearchSuggest   = "/weapi/search/suggest/web"
-	pathSearchHotDetail = "/weapi/search/hot/detail"
-	pathSimiSong        = "/weapi/v1/discovery/simiSong"
-	pathHighqualityList = "/weapi/playlist/highquality/list"
-	pathCommentDelete   = "/weapi/comment/delete"
-	pathCommentReply    = "/weapi/v1/resource/comments/reply"
+	pathTrackChorus      = "/weapi/song/chorus"
+	pathTrackRedCount    = "/weapi/song/red/count"
+	pathTrackWikiEapi    = "/eapi/song/wiki/summary/get"
+	keyTrackWikiEapi     = "/api/song/wiki/summary/get"
+	pathCloudDelete      = "/weapi/cloud/del"
+	pathCloudMatch       = "/weapi/cloud/match"
+	pathAlbumSub         = "/weapi/album/sub"
+	pathAlbumUnsub       = "/weapi/album/unsub"
+	pathArtistSub        = "/weapi/artist/sub"
+	pathArtistUnsub      = "/weapi/artist/unsub"
+	pathSubbedAlbums     = "/weapi/album/sublist"
+	pathSubbedArtists    = "/weapi/artist/sublist"
+	pathPlayRecord       = "/weapi/v1/play/record"
+	pathSearchSuggest    = "/weapi/search/suggest/web"
+	pathSearchHotDetail  = "/weapi/search/hot/detail"
+	pathSimiSong         = "/weapi/v1/discovery/simiSong"
+	pathHighqualityList  = "/weapi/playlist/highquality/list"
+	pathCommentDelete    = "/weapi/comment/delete"
+	pathCommentReply     = "/weapi/v1/resource/comments/reply"
+	pathUserFollowBase   = "/weapi/user/follow/"
+	pathUserUnfollowBase = "/weapi/user/delfollow/"
 )
 
 type ChorusSegment struct {
@@ -74,6 +76,17 @@ type SearchHotItem struct {
 	Score    int64  `json:"score"`
 	Content  string `json:"content"`
 	IconType int    `json:"icon_type"`
+}
+
+type SearchUserItem struct {
+	UserID        string  `json:"user_id"`
+	Nickname      string  `json:"nickname"`
+	AvatarURL     *string `json:"avatar_url"`
+	Signature     string  `json:"signature"`
+	Gender        int     `json:"gender"`
+	Followed      bool    `json:"followed"`
+	PlaylistCount uint32  `json:"playlist_count"`
+	Followeds     uint32  `json:"followeds"`
 }
 
 func (s *Service) handleTrackChorus(ctx context.Context, params json.RawMessage) (any, error) {
@@ -726,4 +739,107 @@ func (s *Service) handleCommentReply(ctx context.Context, params json.RawMessage
 		"ok":         resp.Code == 200,
 		"comment_id": resp.Comment.CommentID.clean(),
 	}, nil
+}
+
+func (s *Service) handleSearchUsers(ctx context.Context, params json.RawMessage) (any, error) {
+	var req struct {
+		Keyword string `json:"keyword"`
+		Limit   uint32 `json:"limit"`
+		Offset  uint32 `json:"offset"`
+	}
+	if err := decodeRequiredObjectParams(params, &req); err != nil {
+		return nil, err
+	}
+	kw := strings.TrimSpace(req.Keyword)
+	if kw == "" {
+		return map[string]any{
+			"users":    make([]SearchUserItem, 0),
+			"total":    uint32(0),
+			"has_more": false,
+		}, nil
+	}
+	limit := req.Limit
+	if limit == 0 {
+		limit = 30
+	}
+	raw, err := s.upstream.postRawWeapi(ctx, pathSearch, map[string]string{
+		"s":      kw,
+		"type":   "1002",
+		"limit":  formatUint32(limit),
+		"offset": formatUint32(req.Offset),
+		"total":  "true",
+	})
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Result struct {
+			UserprofileCount uint32 `json:"userprofileCount"`
+			Userprofiles     []struct {
+				UserID        flexID `json:"userId"`
+				Nickname      string `json:"nickname"`
+				AvatarURL     string `json:"avatarUrl"`
+				Signature     string `json:"signature"`
+				Gender        int    `json:"gender"`
+				Followed      bool   `json:"followed"`
+				PlaylistCount int64  `json:"playlistCount"`
+				Followeds     int64  `json:"followeds"`
+			} `json:"userprofiles"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, rpc.NewError(contract.ErrCodeUpstreamInvalidResponse, "invalid search users response")
+	}
+	users := make([]SearchUserItem, 0, len(resp.Result.Userprofiles))
+	for _, u := range resp.Result.Userprofiles {
+		uid := u.UserID.clean()
+		if uid == "" {
+			continue
+		}
+		users = append(users, SearchUserItem{
+			UserID:        uid,
+			Nickname:      strings.TrimSpace(u.Nickname),
+			AvatarURL:     nonEmptyPtr(u.AvatarURL),
+			Signature:     strings.TrimSpace(u.Signature),
+			Gender:        u.Gender,
+			Followed:      u.Followed,
+			PlaylistCount: clampUint32(u.PlaylistCount),
+			Followeds:     clampUint32(u.Followeds),
+		})
+	}
+	hasMore := req.Offset+uint32(len(users)) < resp.Result.UserprofileCount
+	return map[string]any{
+		"users":    users,
+		"total":    resp.Result.UserprofileCount,
+		"has_more": hasMore,
+	}, nil
+}
+
+func (s *Service) handleUserFollow(ctx context.Context, params json.RawMessage) (any, error) {
+	var req struct {
+		UserID string `json:"user_id"`
+		Follow bool   `json:"follow"`
+	}
+	if err := decodeRequiredObjectParams(params, &req); err != nil {
+		return nil, err
+	}
+	uid := strings.TrimSpace(req.UserID)
+	if uid == "" {
+		return nil, rpc.NewError(contract.ErrCodeInvalidParams, "user_id must not be empty")
+	}
+	path := pathUserUnfollowBase + uid
+	if req.Follow {
+		path = pathUserFollowBase + uid
+	}
+	raw, err := s.upstream.postRawWeapi(ctx, path, map[string]string{})
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Code int `json:"code"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, rpc.NewError(contract.ErrCodeUpstreamInvalidResponse, "invalid user follow response")
+	}
+	return map[string]any{"ok": resp.Code == 200, "followed": req.Follow}, nil
 }

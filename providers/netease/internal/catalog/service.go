@@ -149,6 +149,8 @@ func (s *Service) Register(srv *rpc.Server) {
 	srv.Register("catalog.highquality_playlists", s.handleHighqualityPlaylists)
 	srv.Register("comment.delete", s.handleCommentDelete)
 	srv.Register("comment.reply", s.handleCommentReply)
+	srv.Register("catalog.search_users", s.handleSearchUsers)
+	srv.Register("user.follow", s.handleUserFollow)
 }
 
 type SearchParams struct {
