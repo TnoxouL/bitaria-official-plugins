@@ -34,7 +34,6 @@ const (
 	pathUserUnfollowBase = "/weapi/user/delfollow/"
 	pathUserDetailBase   = "/weapi/v1/user/detail/"
 	pathMlogMusicRcmd    = "/weapi/mlog/music/rcmd"
-	pathHotTopics        = "/weapi/act/hot"
 )
 
 type ChorusSegment struct {
@@ -1004,55 +1003,4 @@ func (s *Service) handleSongNotes(ctx context.Context, params json.RawMessage) (
 		})
 	}
 	return map[string]any{"notes": notes}, nil
-}
-
-func (s *Service) handleHotTopics(ctx context.Context, params json.RawMessage) (any, error) {
-	var req struct {
-		Limit uint32 `json:"limit"`
-	}
-	_ = decodeOptionalObjectParams(params, &req)
-	limit := req.Limit
-	if limit == 0 {
-		limit = 15
-	}
-	raw, err := s.upstream.postRawWeapi(ctx, pathHotTopics, map[string]string{
-		"limit":  formatUint32(limit),
-		"offset": "0",
-		"order":  "true",
-	})
-	if err != nil {
-		return nil, err
-	}
-	var resp struct {
-		Hot []struct {
-			ActID            flexID `json:"actId"`
-			Title            string `json:"title"`
-			ParticipateCount int64  `json:"participateCount"`
-		} `json:"hot"`
-		Data []struct {
-			ActID            flexID `json:"actId"`
-			Title            string `json:"title"`
-			ParticipateCount int64  `json:"participateCount"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(raw, &resp); err != nil {
-		return nil, rpc.NewError(contract.ErrCodeUpstreamInvalidResponse, "invalid hot topics response")
-	}
-	items := resp.Hot
-	if len(items) == 0 {
-		items = resp.Data
-	}
-	topics := make([]HotTopicItem, 0, len(items))
-	for _, h := range items {
-		title := strings.TrimSpace(h.Title)
-		if title == "" {
-			continue
-		}
-		topics = append(topics, HotTopicItem{
-			ID:               h.ActID.clean(),
-			Title:            title,
-			ParticipateCount: h.ParticipateCount,
-		})
-	}
-	return map[string]any{"topics": topics}, nil
 }
