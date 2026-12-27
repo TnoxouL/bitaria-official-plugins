@@ -26,6 +26,7 @@ const (
 	keySongMatchList     = "/api/listen/together/song/match/info/list"
 	pathFollowRcmdList   = "/eapi/follow/listen/room/rcmd/list"
 	keyFollowRcmdList    = "/api/follow/listen/room/rcmd/list"
+	pathSimiUserWeapi    = "/weapi/discovery/simiUser"
 )
 
 type OfficialEmojiItem struct {
@@ -452,10 +453,47 @@ func anyToCleanID(v any) string {
 	return ""
 }
 
+func extractSimiUsers(raw []byte) []OnlineListenerItem {
+	var resp struct {
+		UserProfiles []struct {
+			UserID          flexID `json:"userId"`
+			Nickname        string `json:"nickname"`
+			AvatarURL       string `json:"avatarUrl"`
+			RecommendReason string `json:"recommendReason"`
+			Signature       string `json:"signature"`
+		} `json:"userprofiles"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil
+	}
+	out := make([]OnlineListenerItem, 0, len(resp.UserProfiles))
+	for _, u := range resp.UserProfiles {
+		uid := u.UserID.clean()
+		if uid == "" {
+			continue
+		}
+		var tags []string
+		if r := strings.TrimSpace(u.RecommendReason); r != "" {
+			tags = append(tags, r)
+		}
+		if sig := strings.TrimSpace(u.Signature); sig != "" && len(tags) < 2 {
+			tags = append(tags, sig)
+		}
+		out = append(out, OnlineListenerItem{
+			UserID:    uid,
+			Nickname:  strings.TrimSpace(u.Nickname),
+			AvatarURL: strings.TrimSpace(u.AvatarURL),
+			Tags:      tags,
+		})
+	}
+	return out
+}
+
 func (s *Service) handleTrackOnlineListeners(ctx context.Context, params json.RawMessage) (any, error) {
 	var req struct {
 		TrackID string `json:"track_id"`
 		ID      string `json:"id"`
+		Offset  uint32 `json:"offset"`
 	}
 	if err := decodeOptionalObjectParams(params, &req); err != nil {
 		return nil, err
@@ -468,17 +506,29 @@ func (s *Service) handleTrackOnlineListeners(ctx context.Context, params json.Ra
 		return map[string]any{"listeners": []OnlineListenerItem{}}, nil
 	}
 	var items []OnlineListenerItem
-	if raw, err := s.upstream.postRawEapi(ctx, pathSongMatchList, keySongMatchList, map[string]string{
-		"songId": id,
-	}); err == nil {
-		items = extractListenerItems(raw)
-	}
-	if len(items) == 0 {
-		if raw, err := s.upstream.postRawEapi(ctx, pathFollowRcmdList, keyFollowRcmdList, map[string]string{
+	if req.Offset == 0 {
+		if raw, err := s.upstream.postRawEapi(ctx, pathSongMatchList, keySongMatchList, map[string]string{
 			"songId": id,
-			"limit":  "12",
 		}); err == nil {
 			items = extractListenerItems(raw)
+		}
+	}
+	if len(items) == 0 {
+		if raw, err := s.upstream.postRawWeapi(ctx, pathSimiUserWeapi, map[string]string{
+			"songid": id,
+			"limit":  "8",
+			"offset": formatUint32(req.Offset),
+		}); err == nil {
+			items = extractSimiUsers(raw)
+		}
+	}
+	if len(items) == 0 && req.Offset > 0 {
+		if raw, err := s.upstream.postRawWeapi(ctx, pathSimiUserWeapi, map[string]string{
+			"songid": id,
+			"limit":  "8",
+			"offset": "0",
+		}); err == nil {
+			items = extractSimiUsers(raw)
 		}
 	}
 	if items == nil {

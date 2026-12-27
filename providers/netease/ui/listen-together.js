@@ -40,6 +40,7 @@ function mount(container, initialHost) {
   let modeTab = "double";
   let listeners = [];
   let listenersLoading = false;
+  let listenerOffset = 0;
   let loadedTrackId = "";
   let selectedListener = null;
   let inviteInput = "";
@@ -68,12 +69,17 @@ function mount(container, initialHost) {
       return;
     }
     if (!force && tid === loadedTrackId) return;
+    if (tid !== loadedTrackId) {
+      listenerOffset = 0;
+    } else if (force) {
+      listenerOffset = (listenerOffset + 5) % 20;
+    }
     loadedTrackId = tid;
     listenersLoading = true;
     selectedListener = null;
     render();
     host
-      .invokeExtension("track.online_listeners", { track_id: tid })
+      .invokeExtension("track.online_listeners", { track_id: tid, offset: listenerOffset })
       .then((res) => {
         listeners = Array.isArray(res && res.listeners) ? res.listeners.slice(0, 8) : [];
       })
