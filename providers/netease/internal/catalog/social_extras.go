@@ -20,6 +20,8 @@ const (
 	keyTopicRcmdEapi    = "/api/act/topic/rcmd/part"
 	pathTopicSearchEapi = "/eapi/v1/search/topic/get"
 	keyTopicSearchEapi  = "/api/v1/search/topic/get"
+	pathSongOnlineEapi  = "/eapi/pl/count/song/onlineUser"
+	keySongOnlineEapi   = "/api/pl/count/song/onlineUser"
 )
 
 type OfficialEmojiItem struct {
@@ -218,4 +220,86 @@ func (s *Service) handleSearchTopics(ctx context.Context, params json.RawMessage
 		})
 	}
 	return map[string]any{"topics": topics}, nil
+}
+
+type TrackOnlineCountResult struct {
+	Count           int64  `json:"count"`
+	Text            string `json:"text"`
+	IntervalSeconds int64  `json:"interval_seconds"`
+	Show            bool   `json:"show"`
+}
+
+func (s *Service) handleTrackOnlineCount(ctx context.Context, params json.RawMessage) (any, error) {
+	var req struct {
+		TrackID string `json:"track_id"`
+		ID      string `json:"id"`
+	}
+	if err := decodeOptionalObjectParams(params, &req); err != nil {
+		return nil, err
+	}
+	id := strings.TrimSpace(req.TrackID)
+	if id == "" {
+		id = strings.TrimSpace(req.ID)
+	}
+	if id == "" {
+		return TrackOnlineCountResult{}, nil
+	}
+	raw, err := s.upstream.postRawEapi(ctx, pathSongOnlineEapi, keySongOnlineEapi, map[string]string{
+		"songId":  id,
+		"songIds": "[" + id + "]",
+	})
+	if err != nil {
+		return nil, err
+	}
+	type onlineUserVO struct {
+		OnlineUserCnt int64  `json:"onlineUserCnt"`
+		OnlineUserStr string `json:"onlineUserStr"`
+	}
+	type onlinePayload struct {
+		OnlineUserCnt   int64                   `json:"onlineUserCnt"`
+		OnlineUserStr   string                  `json:"onlineUserStr"`
+		IntervalSeconds int64                   `json:"intervalSeconds"`
+		ShowEntrance    *bool                   `json:"showEntrance"`
+		OnlineUserMap   map[string]onlineUserVO `json:"onlineUserMap"`
+	}
+	var resp struct {
+		Data *onlinePayload `json:"data"`
+		onlinePayload
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, rpc.NewError(contract.ErrCodeUpstreamInvalidResponse, "invalid online count response")
+	}
+	p := resp.onlinePayload
+	if resp.Data != nil {
+		p = *resp.Data
+	}
+	cnt := p.OnlineUserCnt
+	text := strings.TrimSpace(p.OnlineUserStr)
+	if vo, ok := p.OnlineUserMap[id]; ok {
+		if cnt == 0 && vo.OnlineUserCnt > 0 {
+			cnt = vo.OnlineUserCnt
+		}
+		if text == "" && strings.TrimSpace(vo.OnlineUserStr) != "" {
+			text = strings.TrimSpace(vo.OnlineUserStr)
+		}
+	}
+	if text == "" && cnt > 0 {
+		text = fmt.Sprintf("%d人正在听", cnt)
+	} else if text != "" && !strings.Contains(text, "听") {
+		text = text + "人正在听"
+	}
+	interval := p.IntervalSeconds
+	if interval < 45 {
+		interval = 60
+	}
+	show := cnt > 0 || text != ""
+	if p.ShowEntrance != nil && !*p.ShowEntrance && cnt == 0 {
+		show = false
+	}
+	return TrackOnlineCountResult{
+		Count:           cnt,
+		Text:            text,
+		IntervalSeconds: interval,
+		Show:            show,
+	}, nil
 }
