@@ -228,15 +228,15 @@ func NewAuthorizedQrPollState(cookieSnapshot string) QrPollState {
 }
 
 type TrackSummary struct {
-	ID         string   `json:"id"`
-	ProviderID string   `json:"provider_id"`
-	Title      string   `json:"title"`
-	Artists    []string `json:"artists"`
-	ArtistIDs  []string `json:"artist_ids"`
-	Album      string   `json:"album"`
-	AlbumID    *string  `json:"album_id"`
-	CoverURL   *string  `json:"cover_url"`
-	DurationMs *uint64  `json:"duration_ms"`
+	ID          string   `json:"id"`
+	ProviderID  string   `json:"provider_id"`
+	Title       string   `json:"title"`
+	Artists     []string `json:"artists"`
+	ArtistIDs   []string `json:"artist_ids"`
+	Album       string   `json:"album"`
+	AlbumID     *string  `json:"album_id"`
+	CoverURL    *string  `json:"cover_url"`
+	DurationMs  *uint64  `json:"duration_ms"`
 	IsCloud     bool     `json:"is_cloud"`
 	IsPodcast   bool     `json:"is_podcast"`
 	RequiresVIP bool     `json:"requires_vip,omitempty"`
@@ -377,16 +377,25 @@ type ArtistDetail struct {
 	Albums    []AlbumSummary `json:"albums"`
 }
 
+type CommentReplyRef struct {
+	UserID   int64  `json:"user_id"`
+	Nickname string `json:"nickname"`
+	Content  string `json:"content"`
+}
+
 type CommentItem struct {
-	CommentID  string  `json:"comment_id"`
-	UserID     int64   `json:"user_id"`
-	Nickname   string  `json:"nickname"`
-	AvatarURL  *string `json:"avatar_url"`
-	Content    string  `json:"content"`
-	TimeMs     int64   `json:"time_ms"`
-	LikedCount uint32  `json:"liked_count"`
-	Liked      bool    `json:"liked"`
-	ReplyCount uint32  `json:"reply_count"`
+	CommentID  string           `json:"comment_id"`
+	UserID     int64            `json:"user_id"`
+	Nickname   string           `json:"nickname"`
+	AvatarURL  *string          `json:"avatar_url"`
+	Content    string           `json:"content"`
+	TimeMs     int64            `json:"time_ms"`
+	LikedCount uint32           `json:"liked_count"`
+	Liked      bool             `json:"liked"`
+	ReplyCount uint32           `json:"reply_count"`
+	IPLocation *string          `json:"ip_location,omitempty"`
+	VipIconURL *string          `json:"vip_icon_url,omitempty"`
+	BeReplied  *CommentReplyRef `json:"be_replied,omitempty"`
 }
 
 type CommentPage struct {

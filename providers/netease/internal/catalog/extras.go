@@ -32,6 +32,9 @@ const (
 	pathCommentReply     = "/weapi/v1/resource/comments/reply"
 	pathUserFollowBase   = "/weapi/user/follow/"
 	pathUserUnfollowBase = "/weapi/user/delfollow/"
+	pathUserDetailBase   = "/weapi/v1/user/detail/"
+	pathMlogMusicRcmd    = "/weapi/mlog/music/rcmd"
+	pathHotTopics        = "/weapi/act/hot"
 )
 
 type ChorusSegment struct {
@@ -842,4 +845,204 @@ func (s *Service) handleUserFollow(ctx context.Context, params json.RawMessage) 
 		return nil, rpc.NewError(contract.ErrCodeUpstreamInvalidResponse, "invalid user follow response")
 	}
 	return map[string]any{"ok": resp.Code == 200, "followed": req.Follow}, nil
+}
+
+type UserProfileDetail struct {
+	UserID        string  `json:"user_id"`
+	Nickname      string  `json:"nickname"`
+	AvatarURL     *string `json:"avatar_url"`
+	Signature     string  `json:"signature"`
+	Gender        int     `json:"gender"`
+	Level         int     `json:"level"`
+	ListenSongs   int64   `json:"listen_songs"`
+	PlaylistCount uint32  `json:"playlist_count"`
+	Followeds     uint32  `json:"followeds"`
+	Follows       uint32  `json:"follows"`
+	Followed      bool    `json:"followed"`
+}
+
+type SongNoteItem struct {
+	ID         string  `json:"id"`
+	Text       string  `json:"text"`
+	CoverURL   *string `json:"cover_url"`
+	UserID     string  `json:"user_id"`
+	Nickname   string  `json:"nickname"`
+	AvatarURL  *string `json:"avatar_url"`
+	LikedCount uint32  `json:"liked_count"`
+	TimeMs     int64   `json:"time_ms"`
+}
+
+type HotTopicItem struct {
+	ID               string `json:"id"`
+	Title            string `json:"title"`
+	ParticipateCount int64  `json:"participate_count"`
+}
+
+func (s *Service) handleUserProfile(ctx context.Context, params json.RawMessage) (any, error) {
+	var req struct {
+		UserID string `json:"user_id"`
+	}
+	_ = decodeOptionalObjectParams(params, &req)
+	uid := strings.TrimSpace(req.UserID)
+	if uid == "" {
+		resolved, err := s.resolveCurrentUserID(ctx)
+		if err != nil {
+			return nil, err
+		}
+		uid = resolved
+	}
+	raw, err := s.upstream.postRawWeapi(ctx, pathUserDetailBase+uid, map[string]string{})
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Code        int   `json:"code"`
+		Level       int   `json:"level"`
+		ListenSongs int64 `json:"listenSongs"`
+		Profile     struct {
+			UserID        flexID `json:"userId"`
+			Nickname      string `json:"nickname"`
+			AvatarURL     string `json:"avatarUrl"`
+			Signature     string `json:"signature"`
+			Gender        int    `json:"gender"`
+			Followed      bool   `json:"followed"`
+			PlaylistCount int64  `json:"playlistCount"`
+			Followeds     int64  `json:"followeds"`
+			Follows       int64  `json:"follows"`
+		} `json:"profile"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, rpc.NewError(contract.ErrCodeUpstreamInvalidResponse, "invalid user profile response")
+	}
+	resolvedID := resp.Profile.UserID.clean()
+	if resolvedID == "" {
+		resolvedID = uid
+	}
+	return UserProfileDetail{
+		UserID:        resolvedID,
+		Nickname:      strings.TrimSpace(resp.Profile.Nickname),
+		AvatarURL:     nonEmptyPtr(resp.Profile.AvatarURL),
+		Signature:     strings.TrimSpace(resp.Profile.Signature),
+		Gender:        resp.Profile.Gender,
+		Level:         resp.Level,
+		ListenSongs:   resp.ListenSongs,
+		PlaylistCount: clampUint32(resp.Profile.PlaylistCount),
+		Followeds:     clampUint32(resp.Profile.Followeds),
+		Follows:       clampUint32(resp.Profile.Follows),
+		Followed:      resp.Profile.Followed,
+	}, nil
+}
+
+func (s *Service) handleSongNotes(ctx context.Context, params json.RawMessage) (any, error) {
+	var req struct {
+		TrackID string `json:"track_id"`
+		Limit   uint32 `json:"limit"`
+	}
+	if err := decodeRequiredObjectParams(params, &req); err != nil {
+		return nil, err
+	}
+	id := strings.TrimSpace(req.TrackID)
+	if id == "" {
+		return nil, rpc.NewError(contract.ErrCodeInvalidParams, "track_id must not be empty")
+	}
+	limit := req.Limit
+	if limit == 0 {
+		limit = 20
+	}
+	raw, err := s.upstream.postRawWeapi(ctx, pathMlogMusicRcmd, map[string]string{
+		"id":       id,
+		"songid":   id,
+		"type":     "2",
+		"limit":    formatUint32(limit),
+		"rcmdType": "20",
+	})
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Data struct {
+			Feeds []struct {
+				ID       string `json:"id"`
+				Resource struct {
+					MlogBaseData struct {
+						ID       string `json:"id"`
+						Text     string `json:"text"`
+						CoverURL string `json:"coverUrl"`
+						PubTime  int64  `json:"pubTime"`
+					} `json:"mlogBaseData"`
+					MlogExtVO struct {
+						LikedCount int64 `json:"likedCount"`
+					} `json:"mlogExtVO"`
+					UserProfile struct {
+						UserID    flexID `json:"userId"`
+						Nickname  string `json:"nickname"`
+						AvatarURL string `json:"avatarUrl"`
+					} `json:"userProfile"`
+				} `json:"resource"`
+			} `json:"feeds"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, rpc.NewError(contract.ErrCodeUpstreamInvalidResponse, "invalid song notes response")
+	}
+	notes := make([]SongNoteItem, 0, len(resp.Data.Feeds))
+	for _, f := range resp.Data.Feeds {
+		nid := firstNonEmpty(f.Resource.MlogBaseData.ID, f.ID)
+		text := strings.TrimSpace(f.Resource.MlogBaseData.Text)
+		if nid == "" && text == "" {
+			continue
+		}
+		notes = append(notes, SongNoteItem{
+			ID:         nid,
+			Text:       text,
+			CoverURL:   nonEmptyPtr(f.Resource.MlogBaseData.CoverURL),
+			UserID:     f.Resource.UserProfile.UserID.clean(),
+			Nickname:   strings.TrimSpace(f.Resource.UserProfile.Nickname),
+			AvatarURL:  nonEmptyPtr(f.Resource.UserProfile.AvatarURL),
+			LikedCount: clampUint32(f.Resource.MlogExtVO.LikedCount),
+			TimeMs:     f.Resource.MlogBaseData.PubTime,
+		})
+	}
+	return map[string]any{"notes": notes}, nil
+}
+
+func (s *Service) handleHotTopics(ctx context.Context, params json.RawMessage) (any, error) {
+	var req struct {
+		Limit uint32 `json:"limit"`
+	}
+	_ = decodeOptionalObjectParams(params, &req)
+	limit := req.Limit
+	if limit == 0 {
+		limit = 15
+	}
+	raw, err := s.upstream.postRawWeapi(ctx, pathHotTopics, map[string]string{
+		"limit":  formatUint32(limit),
+		"offset": "0",
+	})
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Hot []struct {
+			ActID            flexID `json:"actId"`
+			Title            string `json:"title"`
+			ParticipateCount int64  `json:"participateCount"`
+		} `json:"hot"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, rpc.NewError(contract.ErrCodeUpstreamInvalidResponse, "invalid hot topics response")
+	}
+	topics := make([]HotTopicItem, 0, len(resp.Hot))
+	for _, h := range resp.Hot {
+		title := strings.TrimSpace(h.Title)
+		if title == "" {
+			continue
+		}
+		topics = append(topics, HotTopicItem{
+			ID:               h.ActID.clean(),
+			Title:            title,
+			ParticipateCount: h.ParticipateCount,
+		})
+	}
+	return map[string]any{"topics": topics}, nil
 }

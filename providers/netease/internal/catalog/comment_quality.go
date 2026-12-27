@@ -21,7 +21,25 @@ type upstreamComment struct {
 		UserID    int64  `json:"userId"`
 		Nickname  string `json:"nickname"`
 		AvatarURL string `json:"avatarUrl"`
+		VipRights *struct {
+			Associator *struct {
+				IconURL string `json:"iconUrl"`
+			} `json:"associator"`
+			Redplus *struct {
+				IconURL string `json:"iconUrl"`
+			} `json:"redplus"`
+		} `json:"vipRights"`
 	} `json:"user"`
+	IPLocation *struct {
+		Location string `json:"location"`
+	} `json:"ipLocation"`
+	BeReplied []struct {
+		Content string `json:"content"`
+		User    struct {
+			UserID   int64  `json:"userId"`
+			Nickname string `json:"nickname"`
+		} `json:"user"`
+	} `json:"beReplied"`
 	ShowFloorComment *struct {
 		ReplyCount int64 `json:"replyCount"`
 	} `json:"showFloorComment"`
@@ -36,6 +54,30 @@ func mapUpstreamComment(raw upstreamComment) (contract.CommentItem, bool) {
 	if raw.ShowFloorComment != nil {
 		replyCount = raw.ShowFloorComment.ReplyCount
 	}
+	var ipLoc *string
+	if raw.IPLocation != nil {
+		ipLoc = nonEmptyPtr(raw.IPLocation.Location)
+	}
+	var vipIcon *string
+	if raw.User.VipRights != nil {
+		if raw.User.VipRights.Redplus != nil {
+			vipIcon = nonEmptyPtr(raw.User.VipRights.Redplus.IconURL)
+		}
+		if vipIcon == nil && raw.User.VipRights.Associator != nil {
+			vipIcon = nonEmptyPtr(raw.User.VipRights.Associator.IconURL)
+		}
+	}
+	var beReplied *contract.CommentReplyRef
+	if len(raw.BeReplied) > 0 {
+		first := raw.BeReplied[0]
+		if strings.TrimSpace(first.Content) != "" || strings.TrimSpace(first.User.Nickname) != "" {
+			beReplied = &contract.CommentReplyRef{
+				UserID:   first.User.UserID,
+				Nickname: strings.TrimSpace(first.User.Nickname),
+				Content:  strings.TrimSpace(first.Content),
+			}
+		}
+	}
 	return contract.CommentItem{
 		CommentID:  id,
 		UserID:     raw.User.UserID,
@@ -46,6 +88,9 @@ func mapUpstreamComment(raw upstreamComment) (contract.CommentItem, bool) {
 		LikedCount: clampUint32(raw.Liked),
 		Liked:      raw.IsLiked,
 		ReplyCount: clampUint32(replyCount),
+		IPLocation: ipLoc,
+		VipIconURL: vipIcon,
+		BeReplied:  beReplied,
 	}, true
 }
 
