@@ -186,21 +186,28 @@ function mount(container, initialHost) {
 
   function inviteUserDirect(uid, nickname) {
     const tr = getTrack();
-    if (!tr) {
-      host.onNotice("请先播放一首网易云歌曲再发起一起听");
-      return;
-    }
     invitingUid = uid;
     render();
-    void host
-      .invokeExtension("listen_together.multi_create", {
-        song_id: tr.id,
-        allow_stranger: false,
-        invite_uids: [uid],
-      })
-      .then((res) => {
-        multiSnap = res || null;
-        host.onNotice("已向 " + (nickname || "好友") + " 发起一起听邀请");
+    const roomId = (host.session && host.session.activeRoomId) || "";
+    const sendInvite = (rid) =>
+      host
+        .invokeExtension("listen_together.invite_friend", {
+          user_id: uid,
+          room_id: rid || "",
+          song_id: tr ? tr.id : "",
+        })
+        .catch(() => {
+          if (!tr) throw new Error("请先播放一首歌曲");
+          return host.invokeExtension("listen_together.multi_create", {
+            song_id: tr.id,
+            allow_stranger: false,
+            invite_uids: [uid],
+          });
+        });
+
+    void sendInvite(roomId)
+      .then(() => {
+        host.onNotice("已向 " + (nickname || "好友") + " 发送一起听邀请");
       })
       .catch((err) => host.onNotice("邀请失败：" + String(err)))
       .finally(() => {
@@ -391,35 +398,39 @@ function mount(container, initialHost) {
         '<div class="ncm-hero-icon">' +
         HEADPHONE_SVG +
         "</div>" +
-        '<div class="ncm-hero-title">双人一起听</div>' +
-        '<div class="ncm-hero-sub">发起官方互通双人房间，后台自动同步切歌、暂停与播放进度</div>' +
+        '<div class="ncm-hero-title">邀请好友一起听</div>' +
+        '<div class="ncm-hero-sub">点击右侧互关好友直接发邀请，或生成官方邀请链接发给好友</div>' +
         '<div class="ncm-hero-btns">' +
         '<button type="button" class="ncm-btn-pri"' +
         (s.loading || !loggedIn ? " disabled" : "") +
         ' data-action="create-double">' +
-        (loggedIn ? "发起双人一起听房间" : "请先登录网易云账号") +
+        (loggedIn ? "生成一起听邀请链接" : "请先登录网易云账号") +
         "</button>" +
         "</div></div>";
 
+    const sortedFriends = friends.slice().sort((a, b) => (b.online ? 1 : 0) - (a.online ? 1 : 0));
     const friendRows =
-      friendsLoading && friends.length === 0
+      friendsLoading && sortedFriends.length === 0
         ? '<div class="ncm-empty-tip">正在加载互关好友...</div>'
-        : friends.length === 0
+        : sortedFriends.length === 0
           ? '<div class="ncm-empty-tip">暂无可邀请的互关好友</div>'
-          : friends
+          : sortedFriends
               .map((f) => {
                 const isBusy = invitingUid === f.user_id;
-                const tag = (f.tags || [])[0] || "互关好友";
+                const tag = (f.tags || [])[0] || (f.online ? "在线" : "互关好友");
                 return (
                   '<div class="ncm-friend-row">' +
                   '<button type="button" class="ncm-friend-info" data-friend-profile="' +
                   escapeHtml(f.user_id) +
                   '">' +
+                  '<div class="ncm-friend-ava-wrap">' +
                   (f.avatar_url
                     ? '<img src="' + escapeHtml(f.avatar_url) + '" class="ncm-friend-ava" />'
                     : '<div class="ncm-friend-ava ncm-pop-fb">' +
                       escapeHtml((f.nickname || "友").slice(0, 1)) +
                       "</div>") +
+                  (f.online ? '<span class="ncm-online-dot" title="在线"></span>' : "") +
+                  "</div>" +
                   '<div class="ncm-friend-meta"><div class="ncm-friend-nick">' +
                   escapeHtml(f.nickname || "云村好友") +
                   '</div><div class="ncm-friend-tag">' +
@@ -635,7 +646,10 @@ function mount(container, initialHost) {
       "padding:8px 10px;border-radius:14px;background:var(--c-sub)}" +
       ".ncm-friend-info{display:flex;align-items:center;gap:10px;min-width:0;flex:1;border:none;" +
       "background:transparent;cursor:pointer;text-align:left;padding:0}" +
-      ".ncm-friend-ava{width:36px;height:36px;border-radius:9999px;object-fit:cover;flex-shrink:0}" +
+      ".ncm-friend-ava-wrap{position:relative;flex-shrink:0}" +
+      ".ncm-friend-ava{width:36px;height:36px;border-radius:9999px;object-fit:cover;display:block}" +
+      ".ncm-online-dot{position:absolute;right:0;bottom:0;width:10px;height:10px;border-radius:9999px;" +
+      "background:#10b981;border:2px solid var(--c-pop)}" +
       ".ncm-friend-meta{min-width:0;flex:1}" +
       ".ncm-friend-nick{font-size:12.5px;font-weight:500;color:var(--c-tx);overflow:hidden;" +
       "text-overflow:ellipsis;white-space:nowrap}" +

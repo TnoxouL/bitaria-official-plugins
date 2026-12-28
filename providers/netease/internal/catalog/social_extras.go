@@ -26,6 +26,8 @@ const (
 	keySongMatchList        = "/api/listen/together/song/match/info/list"
 	pathMutualFollowsV2Eapi = "/eapi/listen/together/mutual/follows/get/v2"
 	keyMutualFollowsV2Eapi  = "/api/listen/together/mutual/follows/get/v2"
+	pathInviteMsgSendEapi   = "/eapi/listen/together/invite/message/send"
+	keyInviteMsgSendEapi    = "/api/listen/together/invite/message/send"
 )
 
 type OfficialEmojiItem struct {
@@ -318,6 +320,7 @@ type OnlineListenerItem struct {
 	Tags      []string `json:"tags"`
 	RoomID    string   `json:"room_id,omitempty"`
 	InRoom    bool     `json:"in_room"`
+	Online    bool     `json:"online"`
 }
 
 // extractOnlineUserAvatars parses /eapi/pl/count/song/onlineUser responses and
@@ -536,17 +539,135 @@ func (s *Service) handleTrackOnlineListeners(ctx context.Context, params json.Ra
 	return map[string]any{"listeners": items}, nil
 }
 
+func extractMutualFollowItems(raw []byte) []OnlineListenerItem {
+	var root struct {
+		Code int `json:"code"`
+		Data struct {
+			MutualFollowLists []map[string]any `json:"mutualFollowLists"`
+			AIRobots          []map[string]any `json:"aiRobots"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &root); err != nil || root.Code != 200 {
+		return nil
+	}
+	var out []OnlineListenerItem
+	seen := make(map[string]struct{})
+	appendList := func(list []map[string]any) {
+		for _, entry := range list {
+			info, _ := entry["userInfo"].(map[string]any)
+			if info == nil {
+				continue
+			}
+			uid := anyToCleanID(info["userId"])
+			if uid == "" {
+				continue
+			}
+			if _, dup := seen[uid]; dup {
+				continue
+			}
+			seen[uid] = struct{}{}
+			nick := strings.TrimSpace(anyToString(info["nickname"]))
+			if nick == "" {
+				nick = strings.TrimSpace(anyToString(entry["customNickname"]))
+			}
+			avatar := strings.TrimSpace(anyToString(info["avatarUrl"]))
+			var tags []string
+			online := false
+			if b, ok := entry["online"].(bool); ok && b {
+				online = true
+			}
+			addTag := func(v string) {
+				v = strings.TrimSpace(v)
+				if v == "" || len(tags) >= 3 {
+					return
+				}
+				if strings.Contains(v, "在线") {
+					online = true
+				}
+				for _, ex := range tags {
+					if ex == v {
+						return
+					}
+				}
+				tags = append(tags, v)
+			}
+			if arr, ok := entry["recommendReasons"].([]any); ok {
+				for _, r := range arr {
+					if rs, ok := r.(string); ok {
+						addTag(rs)
+					}
+				}
+			}
+			addTag(anyToString(entry["tag"]))
+			if arr, ok := entry["tags"].([]any); ok {
+				for _, t := range arr {
+					if ts, ok := t.(string); ok {
+						addTag(ts)
+					}
+				}
+			}
+			if len(tags) == 0 {
+				addTag(anyToString(entry["listDescription"]))
+				addTag(anyToString(entry["description"]))
+			}
+			inRoom, _ := entry["inRoom"].(bool)
+			out = append(out, OnlineListenerItem{
+				UserID:    uid,
+				Nickname:  nick,
+				AvatarURL: avatar,
+				Tags:      tags,
+				InRoom:    inRoom,
+				Online:    online,
+			})
+		}
+	}
+	appendList(root.Data.MutualFollowLists)
+	appendList(root.Data.AIRobots)
+	return out
+}
+
 func (s *Service) handleMutualFollows(ctx context.Context, _ json.RawMessage) (any, error) {
-	raw, err := s.upstream.postRawEapi(ctx, pathMutualFollowsV2Eapi, keyMutualFollowsV2Eapi, map[string]string{
-		"limit":  "30",
-		"offset": "0",
-	})
+	raw, err := s.upstream.postRawEapi(ctx, pathMutualFollowsV2Eapi, keyMutualFollowsV2Eapi, map[string]string{})
 	if err != nil {
 		return nil, err
 	}
-	items := extractListenerItems(raw)
+	items := extractMutualFollowItems(raw)
 	if items == nil {
 		items = []OnlineListenerItem{}
 	}
 	return map[string]any{"friends": items}, nil
+}
+
+func (s *Service) handleInviteFriend(ctx context.Context, params json.RawMessage) (any, error) {
+	var req struct {
+		UserID string `json:"user_id"`
+		RoomID string `json:"room_id"`
+		SongID string `json:"song_id"`
+	}
+	if err := decodeOptionalObjectParams(params, &req); err != nil {
+		return nil, err
+	}
+	uid := strings.TrimSpace(req.UserID)
+	if uid == "" {
+		return nil, rpc.NewError(contract.ErrCodeInvalidParams, "user_id is required")
+	}
+	form := map[string]string{
+		"toUserId":   uid,
+		"receiverId": uid,
+	}
+	if rid := strings.TrimSpace(req.RoomID); rid != "" {
+		form["roomId"] = rid
+	}
+	if sid := strings.TrimSpace(req.SongID); sid != "" {
+		form["songId"] = sid
+	}
+	raw, err := s.upstream.postRawEapi(ctx, pathInviteMsgSendEapi, keyInviteMsgSendEapi, form)
+	if err != nil {
+		return nil, err
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return map[string]any{"ok": true}, nil
+	}
+	return out, nil
 }
