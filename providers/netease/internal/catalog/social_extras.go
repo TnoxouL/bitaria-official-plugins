@@ -36,6 +36,15 @@ const (
 	keyStealCardSquareEapi  = "/api/song/steal/card/square"
 	pathStealUserIconEapi   = "/eapi/song/steal/user/icon"
 	keyStealUserIconEapi    = "/api/song/steal/user/icon"
+	// mutual/follows/get/v2 is a no-risk-control native eapi that returns the
+	// user's mutual-follow listeners with full profile info (avatar, nickname,
+	// userId, online/inRoom status, recommendReasons tags). Verified live to
+	// return code 200 with real listener data. This is the reliable data source
+	// for the star-orbit listener list, since song/steal/card/square returns
+	// empty data over the eapi channel (real data requires the risk-controlled
+	// xeapi channel).
+	pathMutualFollowsEapi = "/eapi/listen/together/mutual/follows/get/v2"
+	keyMutualFollowsEapi  = "/api/listen/together/mutual/follows/get/v2"
 )
 
 type OfficialEmojiItem struct {
@@ -526,6 +535,12 @@ func (s *Service) handleTrackOnlineListeners(ctx context.Context, params json.Ra
 		items = s.fetchStealSquareCards(ctx, id)
 	}
 	if len(items) == 0 {
+		// song/steal/card/square returns empty over the eapi channel (real data
+		// requires the risk-controlled xeapi channel). Fall back to the no-risk
+		// mutual-follows endpoint which returns real listeners with avatars.
+		items = s.fetchMutualFollowListeners(ctx)
+	}
+	if len(items) == 0 {
 		if raw, err := s.upstream.postRawWeapi(ctx, pathSimiUserWeapi, map[string]string{
 			"songid": id,
 			"limit":  "8",
@@ -582,6 +597,108 @@ func (s *Service) fetchStealSquareCards(ctx context.Context, id string) []Online
 		return nil
 	}
 	return extractStealCardItems(raw)
+}
+
+// fetchMutualFollowListeners queries the no-risk-control mutual-follows endpoint
+// /eapi/listen/together/mutual/follows/get/v2, which returns the user's
+// mutual-follow listeners with full profile info. Verified live to return real
+// listener data (avatar, nickname, userId, online status, recommendReasons).
+// This is the reliable fallback for the star-orbit listener list.
+func (s *Service) fetchMutualFollowListeners(ctx context.Context) []OnlineListenerItem {
+	raw, err := s.upstream.postRawEapi(ctx, pathMutualFollowsEapi, keyMutualFollowsEapi, map[string]string{})
+	if err != nil {
+		return nil
+	}
+	return extractMutualFollowItems(raw)
+}
+
+func extractMutualFollowItems(raw []byte) []OnlineListenerItem {
+	var root struct {
+		Code int `json:"code"`
+		Data struct {
+			MutualFollowLists []map[string]any `json:"mutualFollowLists"`
+			AIRobots          []map[string]any `json:"aiRobots"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return nil
+	}
+	if root.Code != 200 {
+		return nil
+	}
+
+	var out []OnlineListenerItem
+	seen := make(map[string]struct{})
+	appendList := func(list []map[string]any) {
+		for _, entry := range list {
+			info, _ := entry["userInfo"].(map[string]any)
+			if info == nil {
+				continue
+			}
+			uid := anyToCleanID(info["userId"])
+			if uid == "" {
+				continue
+			}
+			if _, dup := seen[uid]; dup {
+				continue
+			}
+			seen[uid] = struct{}{}
+
+			nick := strings.TrimSpace(anyToString(info["nickname"]))
+			if nick == "" {
+				nick = strings.TrimSpace(anyToString(entry["customNickname"]))
+			}
+			avatar := strings.TrimSpace(anyToString(info["avatarUrl"]))
+
+			var tags []string
+			addTag := func(v string) {
+				v = strings.TrimSpace(v)
+				if v == "" || len(tags) >= 3 {
+					return
+				}
+				for _, ex := range tags {
+					if ex == v {
+						return
+					}
+				}
+				tags = append(tags, v)
+			}
+			// recommendReasons is an array of strings like "在线"
+			if arr, ok := entry["recommendReasons"].([]any); ok {
+				for _, r := range arr {
+					if rs, ok := r.(string); ok {
+						addTag(rs)
+					}
+				}
+			}
+			// tag / tags fields (present on aiRobots)
+			addTag(anyToString(entry["tag"]))
+			if arr, ok := entry["tags"].([]any); ok {
+				for _, t := range arr {
+					if ts, ok := t.(string); ok {
+						addTag(ts)
+					}
+				}
+			}
+			// description / listDescription as fallback tag
+			if len(tags) == 0 {
+				addTag(anyToString(entry["listDescription"]))
+				addTag(anyToString(entry["description"]))
+			}
+
+			inRoom, _ := entry["inRoom"].(bool)
+			out = append(out, OnlineListenerItem{
+				UserID:    uid,
+				Nickname:  nick,
+				AvatarURL: avatar,
+				Tags:      tags,
+				InRoom:    inRoom,
+			})
+		}
+	}
+	appendList(root.Data.MutualFollowLists)
+	appendList(root.Data.AIRobots)
+	return out
 }
 
 // fetchStealUserAvatars queries /eapi/song/steal/user/icon and returns a
