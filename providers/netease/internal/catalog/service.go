@@ -159,10 +159,6 @@ func (s *Service) Register(srv *rpc.Server) {
 	srv.Register("track.online_count", s.handleTrackOnlineCount)
 	srv.Register("track.online_listeners", s.handleTrackOnlineListeners)
 	srv.Register("listen_together.mutual_follows", s.handleMutualFollows)
-	srv.Register("listen_together.song_match_start", s.handleSongMatchStart)
-	srv.Register("listen_together.song_match_cancel", s.handleSongMatchCancel)
-	srv.Register("listen_together.multi_match_start", s.handleMultiMatchStart)
-	srv.Register("listen_together.multi_match_cancel", s.handleMultiMatchCancel)
 }
 
 type SearchParams struct {

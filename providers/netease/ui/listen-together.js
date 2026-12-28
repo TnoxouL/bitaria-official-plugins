@@ -53,8 +53,6 @@ function mount(container, initialHost) {
   let friendsLoading = false;
   let friendsLoaded = false;
   let invitingUid = "";
-  let doubleMatching = false;
-  let multiMatching = false;
   let multiSnap = null;
   let multiBusy = false;
   let chatRecords = [];
@@ -63,6 +61,25 @@ function mount(container, initialHost) {
   let joinInput = "";
   let pollTimer = null;
   let hbTimer = null;
+  let lastRenderKey = "";
+
+  function computeRenderKey(h) {
+    const item = h.progress && h.progress.current_item;
+    const tid = item && item.source_type === "provider_track" ? item.track.id : "";
+    const s = h.session || {};
+    return [
+      h.isLight ? "L" : "D",
+      h.initialTab || "",
+      tid,
+      h.onlineCountText || "",
+      (h.auth && h.auth.user_id) || "",
+      s.activeRoomId || "",
+      s.syncCount || 0,
+      s.loading ? "1" : "0",
+      (s.users && s.users.length) || 0,
+      s.shareUrl || "",
+    ].join("|");
+  }
 
   function getTrack() {
     const item = host.progress && host.progress.current_item;
@@ -131,7 +148,6 @@ function mount(container, initialHost) {
       .then((res) => {
         multiSnap = res || null;
         if (multiSnap && multiSnap.in_room && multiSnap.room_id) {
-          multiMatching = false;
           return host
             .invokeExtension("listen_together.multi_chat_history", { room_id: multiSnap.room_id })
             .then((page) => {
@@ -148,11 +164,8 @@ function mount(container, initialHost) {
   function startTimers() {
     stopTimers();
     pollTimer = window.setInterval(() => {
-      if (activeTab === "multi" && (multiMatching || (multiSnap && multiSnap.in_room))) {
+      if (activeTab === "multi" && multiSnap && multiSnap.in_room) {
         void refreshMultiStatus();
-      }
-      if (activeTab === "double" && doubleMatching) {
-        void host.session.refreshStatus();
       }
     }, 5000);
     hbTimer = window.setInterval(() => {
@@ -244,14 +257,16 @@ function mount(container, initialHost) {
         const avatarInner = u.avatar_url
           ? '<img src="' + escapeHtml(u.avatar_url) + '" alt="" class="ncm-orbit-img" />'
           : '<div class="ncm-orbit-fallback">' + escapeHtml((u.nickname || "听").slice(0, 1)) + "</div>";
-        const badge =
-          u.in_room || hasIdentity
-            ? '<span class="ncm-hp-badge" title="可点击邀请一起听">' + HEADPHONE_SVG + "</span>"
-            : "";
+        const badge = u.in_room
+          ? '<span class="ncm-hp-badge" title="正在一起听">' + HEADPHONE_SVG + "</span>"
+          : "";
+        const clickCls = hasIdentity ? "ncm-orbit-node clickable" : "ncm-orbit-node";
         return (
-          '<button type="button" class="ncm-orbit-node" data-listener-idx="' +
-          idx +
-          '" style="left:' +
+          '<button type="button" class="' +
+          clickCls +
+          '"' +
+          (hasIdentity ? ' data-listener-idx="' + idx + '"' : " disabled") +
+          ' style="left:' +
           slot.x +
           "%;top:" +
           slot.y +
@@ -313,9 +328,7 @@ function mount(container, initialHost) {
       (myAvatar
         ? '<img src="' + escapeHtml(myAvatar) + '" alt="" class="ncm-orbit-img" />'
         : '<div class="ncm-orbit-fallback">' + escapeHtml(myNick.slice(0, 1)) + "</div>") +
-      '<span class="ncm-hp-badge ncm-hp-me">' +
-      HEADPHONE_SVG +
-      "</span></div></div>" +
+      "</div></div>" +
       nodesHtml +
       popHtml +
       "</div>" +
@@ -375,24 +388,17 @@ function mount(container, initialHost) {
         '<button type="button" class="ncm-btn-danger" data-action="end-double">结束</button>' +
         "</div></div></div>"
       : '<div class="ncm-card ncm-col-card ncm-center-card">' +
-        '<div class="ncm-hero-icon' +
-        (doubleMatching ? " pulsing" : "") +
-        '">' +
+        '<div class="ncm-hero-icon">' +
         HEADPHONE_SVG +
         "</div>" +
-        '<div class="ncm-hero-title">' +
-        (doubleMatching ? "正在为你随机匹配同好..." : "随机匹配双人一起听") +
-        "</div>" +
-        '<div class="ncm-hero-sub">根据当前播放曲目与听歌口味，一键匹配此刻有缘的云村听友</div>' +
+        '<div class="ncm-hero-title">双人一起听</div>' +
+        '<div class="ncm-hero-sub">发起官方互通双人房间，后台自动同步切歌、暂停与播放进度</div>' +
         '<div class="ncm-hero-btns">' +
-        (doubleMatching
-          ? '<button type="button" class="ncm-btn-danger" data-action="cancel-double-match">取消匹配</button>'
-          : '<button type="button" class="ncm-btn-pri"' +
-            (!loggedIn ? " disabled" : "") +
-            ' data-action="start-double-match">开始随机匹配</button>' +
-            '<button type="button" class="ncm-btn-sub"' +
-            (s.loading || !loggedIn ? " disabled" : "") +
-            ' data-action="create-double">新建双人房间</button>') +
+        '<button type="button" class="ncm-btn-pri"' +
+        (s.loading || !loggedIn ? " disabled" : "") +
+        ' data-action="create-double">' +
+        (loggedIn ? "发起双人一起听房间" : "请先登录网易云账号") +
+        "</button>" +
         "</div></div>";
 
     const friendRows =
@@ -449,24 +455,17 @@ function mount(container, initialHost) {
     if (!inMulti) {
       return (
         '<div class="ncm-card ncm-center-card ncm-multi-hero">' +
-        '<div class="ncm-hero-icon' +
-        (multiMatching ? " pulsing" : "") +
-        '">' +
+        '<div class="ncm-hero-icon">' +
         HEADPHONE_SVG +
         "</div>" +
-        '<div class="ncm-hero-title">' +
-        (multiMatching ? "正在随机匹配多人一起听房间..." : "多人一起听") +
-        "</div>" +
-        '<div class="ncm-hero-sub">随机加入正在听歌的多人房间，或以当前播放曲目一键开启开放房间</div>' +
+        '<div class="ncm-hero-title">多人一起听</div>' +
+        '<div class="ncm-hero-sub">以当前播放曲目一键创建开放多人房，支持好友与同曲听友同步听歌聊天</div>' +
         '<div class="ncm-hero-btns">' +
-        (multiMatching
-          ? '<button type="button" class="ncm-btn-danger" data-action="cancel-multi-match">取消匹配</button>'
-          : '<button type="button" class="ncm-btn-pri"' +
-            (multiBusy || !loggedIn ? " disabled" : "") +
-            ' data-action="start-multi-match">随机匹配多人房</button>' +
-            '<button type="button" class="ncm-btn-sub"' +
-            (multiBusy || !loggedIn ? " disabled" : "") +
-            ' data-action="create-multi">创建开放多人房</button>') +
+        '<button type="button" class="ncm-btn-pri"' +
+        (multiBusy || !loggedIn ? " disabled" : "") +
+        ' data-action="create-multi">' +
+        (loggedIn ? "创建开放多人房" : "请先登录网易云账号") +
+        "</button>" +
         "</div></div>"
       );
     }
@@ -608,9 +607,9 @@ function mount(container, initialHost) {
       "box-shadow:0 2px 8px rgba(0,0,0,0.18)}" +
       ".ncm-hp-me{width:24px;height:24px}" +
       ".ncm-orbit-node{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;" +
-      "align-items:center;gap:3px;background:transparent;border:none;cursor:pointer;z-index:4;" +
-      "transition:transform .2s ease;max-width:116px}" +
-      ".ncm-orbit-node:hover{transform:translate(-50%,-50%) scale(1.08)}" +
+      "align-items:center;gap:3px;background:transparent;border:none;cursor:default;z-index:4;max-width:116px}" +
+      ".ncm-orbit-node.clickable{cursor:pointer}" +
+      ".ncm-orbit-node.clickable:hover .ncm-orbit-ava-wrap{box-shadow:0 0 0 2px var(--ba-accent)}" +
       ".ncm-orbit-ava-wrap{position:relative;border-radius:9999px;padding:2px;background:var(--c-pop);" +
       "box-shadow:0 4px 12px rgba(0,0,0,0.1)}" +
       ".ncm-orbit-name{font-size:11px;font-weight:500;color:var(--c-tx);max-width:100%;" +
@@ -785,22 +784,6 @@ function mount(container, initialHost) {
       activeTab = "double";
       loadFriends(false);
       render();
-    } else if (act === "start-double-match") {
-      const tr = getTrack();
-      doubleMatching = true;
-      render();
-      void host
-        .invokeExtension("listen_together.song_match_start", { song_id: tr ? tr.id : "" })
-        .then(() => host.onNotice("已开始双人随机匹配，匹配成功后会自动同步"))
-        .catch((err) => {
-          doubleMatching = false;
-          host.onNotice("发起随机匹配失败：" + String(err));
-          render();
-        });
-    } else if (act === "cancel-double-match") {
-      doubleMatching = false;
-      render();
-      void host.invokeExtension("listen_together.song_match_cancel", {}).catch(() => {});
     } else if (act === "create-double") {
       void host.session.createRoom();
     } else if (act === "refresh-double") {
@@ -816,25 +799,6 @@ function mount(container, initialHost) {
       void host.session.pullRoomQueue();
     } else if (act === "end-double") {
       void host.session.endRoom();
-    } else if (act === "start-multi-match") {
-      const tr = getTrack();
-      multiMatching = true;
-      render();
-      void host
-        .invokeExtension("listen_together.multi_match_start", { song_id: tr ? tr.id : "" })
-        .then(() => {
-          host.onNotice("已开始多人随机匹配");
-          void refreshMultiStatus();
-        })
-        .catch((err) => {
-          multiMatching = false;
-          host.onNotice("多人随机匹配失败：" + String(err));
-          render();
-        });
-    } else if (act === "cancel-multi-match") {
-      multiMatching = false;
-      render();
-      void host.invokeExtension("listen_together.multi_match_cancel", {}).catch(() => {});
     } else if (act === "create-multi") {
       const tr = getTrack();
       if (!tr) {
@@ -927,6 +891,7 @@ function mount(container, initialHost) {
   loadListeners(true);
   if (activeTab === "double") loadFriends(false);
   if (activeTab === "multi") void refreshMultiStatus();
+  lastRenderKey = computeRenderKey(host);
   render();
 
   return {
@@ -940,9 +905,12 @@ function mount(container, initialHost) {
         if (activeTab === "multi") void refreshMultiStatus();
       }
       const nextTrack = getTrack();
+      const nextKey = computeRenderKey(nextHost);
       if ((nextTrack ? nextTrack.id : "") !== (prevTrack ? prevTrack.id : "")) {
+        lastRenderKey = nextKey;
         loadListeners(false);
-      } else {
+      } else if (nextKey !== lastRenderKey) {
+        lastRenderKey = nextKey;
         render();
       }
     },

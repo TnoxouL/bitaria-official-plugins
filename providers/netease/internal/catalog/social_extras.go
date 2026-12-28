@@ -26,14 +26,6 @@ const (
 	keySongMatchList        = "/api/listen/together/song/match/info/list"
 	pathMutualFollowsV2Eapi = "/eapi/listen/together/mutual/follows/get/v2"
 	keyMutualFollowsV2Eapi  = "/api/listen/together/mutual/follows/get/v2"
-	pathSongMatchStartEapi  = "/eapi/listen/together/song/match/start"
-	keySongMatchStartEapi   = "/api/listen/together/song/match/start"
-	pathSongMatchCancelEapi = "/eapi/listen/together/song/match/cancel"
-	keySongMatchCancelEapi  = "/api/listen/together/song/match/cancel"
-	pathMultiMatchStartEapi = "/eapi/listen/together/multi/match"
-	keyMultiMatchStartEapi  = "/api/listen/together/multi/match"
-	pathMultiMatchCancel    = "/eapi/listen/together/multi/match/cancel"
-	keyMultiMatchCancel     = "/api/listen/together/multi/match/cancel"
 )
 
 type OfficialEmojiItem struct {
@@ -557,60 +549,4 @@ func (s *Service) handleMutualFollows(ctx context.Context, _ json.RawMessage) (a
 		items = []OnlineListenerItem{}
 	}
 	return map[string]any{"friends": items}, nil
-}
-
-func (s *Service) handleSongMatchStart(ctx context.Context, params json.RawMessage) (any, error) {
-	var req struct {
-		SongID string `json:"song_id"`
-	}
-	_ = decodeOptionalObjectParams(params, &req)
-	form := map[string]string{}
-	if id := strings.TrimSpace(req.SongID); id != "" {
-		form["songId"] = id
-	}
-	raw, err := s.upstream.postRawEapi(ctx, pathSongMatchStartEapi, keySongMatchStartEapi, form)
-	if err != nil {
-		return nil, err
-	}
-	var out any
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return map[string]any{"ok": true}, nil
-	}
-	return out, nil
-}
-
-func (s *Service) handleSongMatchCancel(ctx context.Context, _ json.RawMessage) (any, error) {
-	_, err := s.upstream.postRawEapi(ctx, pathSongMatchCancelEapi, keySongMatchCancelEapi, map[string]string{})
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"ok": true}, nil
-}
-
-func (s *Service) handleMultiMatchStart(ctx context.Context, params json.RawMessage) (any, error) {
-	var req struct {
-		SongID string `json:"song_id"`
-	}
-	_ = decodeOptionalObjectParams(params, &req)
-	form := map[string]string{"type": "RANDOM"}
-	if id := strings.TrimSpace(req.SongID); id != "" {
-		form["songId"] = id
-	}
-	raw, err := s.upstream.postRawEapi(ctx, pathMultiMatchStartEapi, keyMultiMatchStartEapi, form)
-	if err != nil {
-		return nil, err
-	}
-	var out any
-	if err := json.Unmarshal(raw, &out); err != nil {
-		return map[string]any{"ok": true}, nil
-	}
-	return out, nil
-}
-
-func (s *Service) handleMultiMatchCancel(ctx context.Context, _ json.RawMessage) (any, error) {
-	_, err := s.upstream.postRawEapi(ctx, pathMultiMatchCancel, keyMultiMatchCancel, map[string]string{})
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"ok": true}, nil
 }
