@@ -66,7 +66,7 @@ function mount(container, initialHost) {
     return item && item.source_type === "provider_track" ? item.track : null;
   }
 
-  function loadListeners(force) {
+  function loadListeners() {
     const track = getTrack();
     const tid = track ? track.id : "";
     if (!tid) {
@@ -75,13 +75,9 @@ function mount(container, initialHost) {
       render();
       return;
     }
-    if (!force && tid === loadedTrackId) return;
-    if (tid !== loadedTrackId) {
-      listenerOffset = 0;
-    } else if (force) {
-      listenerOffset = (listenerOffset + 5) % 20;
-    }
+    if (tid === loadedTrackId) return;
     loadedTrackId = tid;
+    listenerOffset = 0;
     listenersLoading = true;
     selectedListener = null;
     render();
@@ -241,9 +237,6 @@ function mount(container, initialHost) {
       '</div><div class="ncm-radar-sub">' +
       subtitle +
       "</div></div>" +
-      '<button type="button" class="ncm-btn-sub ncm-btn-sm" data-action="refresh-radar">' +
-      (listenersLoading ? "刷新中..." : "换一批") +
-      "</button>" +
       "</div>" +
       '<div class="ncm-orbit-stage">' +
       '<div class="ncm-ring ncm-ring-1"></div>' +
@@ -664,9 +657,7 @@ function mount(container, initialHost) {
     const actBtn = e.target.closest ? e.target.closest("[data-action]") : null;
     if (!actBtn) return;
     const act = actBtn.getAttribute("data-action");
-    if (act === "refresh-radar") {
-      loadListeners(true);
-    } else if (act === "close-pop") {
+    if (act === "close-pop") {
       selectedListener = null;
       render();
     } else if (act === "open-profile" && selectedListener) {
@@ -785,7 +776,7 @@ function mount(container, initialHost) {
   container.addEventListener("input", onInput);
   container.addEventListener("keydown", onKeyDown);
   startMultiTimers();
-  loadListeners(true);
+  loadListeners();
   render();
 
   return {
@@ -794,7 +785,7 @@ function mount(container, initialHost) {
       host = nextHost;
       const nextTrack = getTrack();
       if ((nextTrack ? nextTrack.id : "") !== (prevTrack ? prevTrack.id : "")) {
-        loadListeners(false);
+        loadListeners();
       } else {
         render();
       }
