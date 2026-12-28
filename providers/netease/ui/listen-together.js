@@ -210,7 +210,7 @@ function mount(container, initialHost) {
         '<button type="button" class="ncm-btn-sub" data-action="open-profile">查看主页</button>' +
         (u.room_id
           ? '<button type="button" class="ncm-btn-pri" data-action="join-listener-room">加入 Ta 的一起听</button>'
-          : "") +
+          : '<button type="button" class="ncm-btn-pri" data-action="invite-listener">邀请一起听</button>') +
         "</div>" +
         "</div>";
     }
@@ -598,6 +598,43 @@ function mount(container, initialHost) {
       .catch((err) => host.onNotice("发送消息失败：" + String(err)));
   }
 
+  function inviteListener(u) {
+    if (!(host.auth && host.auth.logged_in)) {
+      host.onNotice("请先登录网易云账号后再邀请听友一起听");
+      return;
+    }
+    const track = getTrack();
+    if (!track) {
+      host.onNotice("请先播放一首网易云歌曲再邀请听友");
+      return;
+    }
+    // Mirror the official mobile flow: create a listen-together room that
+    // directly invites this listener (inviteUids). The invited user receives an
+    // invite notification on their NetEase Cloud Music client and can accept to
+    // join — no share link involved.
+    multiBusy = true;
+    render();
+    void host
+      .invokeExtension("listen_together.multi_create", {
+        song_id: track.id,
+        allow_stranger: false,
+        invite_uids: [u.user_id],
+      })
+      .then(() => {
+        void refreshMultiStatus();
+        host.onNotice(
+          "已向 " +
+            (u.nickname || "听友") +
+            " 发出一起听邀请，Ta 的网易云会弹出邀请通知，同意即可一起听",
+        );
+      })
+      .catch((err) => host.onNotice("邀请失败：" + String(err)))
+      .finally(() => {
+        multiBusy = false;
+        render();
+      });
+  }
+
   function onClick(e) {
     const tabBtn = e.target.closest ? e.target.closest("[data-tab]") : null;
     if (tabBtn) {
@@ -632,6 +669,8 @@ function mount(container, initialHost) {
       void host.session.joinRoom(selectedListener.room_id, selectedListener.user_id);
       selectedListener = null;
       render();
+    } else if (act === "invite-listener" && selectedListener) {
+      inviteListener(selectedListener);
     } else if (act === "create-double") {
       void host.session.createRoom();
     } else if (act === "refresh-double") {

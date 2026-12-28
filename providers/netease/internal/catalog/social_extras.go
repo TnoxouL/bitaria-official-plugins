@@ -20,13 +20,22 @@ const (
 	keyTopicRcmdEapi    = "/api/act/topic/rcmd/part"
 	pathTopicSearchEapi = "/eapi/v1/search/topic/get"
 	keyTopicSearchEapi  = "/api/v1/search/topic/get"
-	pathSongOnlineEapi   = "/eapi/pl/count/song/onlineUser"
-	keySongOnlineEapi    = "/api/pl/count/song/onlineUser"
-	pathSongMatchList    = "/eapi/listen/together/song/match/info/list"
-	keySongMatchList     = "/api/listen/together/song/match/info/list"
-	pathFollowRcmdList   = "/eapi/follow/listen/room/rcmd/list"
-	keyFollowRcmdList    = "/api/follow/listen/room/rcmd/list"
-	pathSimiUserWeapi    = "/weapi/discovery/simiUser"
+	pathSongOnlineEapi  = "/eapi/pl/count/song/onlineUser"
+	keySongOnlineEapi   = "/api/pl/count/song/onlineUser"
+	pathSongMatchList   = "/eapi/listen/together/song/match/info/list"
+	keySongMatchList    = "/api/listen/together/song/match/info/list"
+	pathFollowRcmdList  = "/eapi/follow/listen/room/rcmd/list"
+	keyFollowRcmdList   = "/api/follow/listen/room/rcmd/list"
+	pathSimiUserWeapi   = "/weapi/discovery/simiUser"
+	// Star-orbit (song-steal) endpoints reverse-engineered from the official
+	// Android RN bundle rn-steal-song. card/square and user/icon are verified
+	// live (code 200) and carry the listener cards + avatars shown on the
+	// "N people listening" star-orbit page. steal/steal and steal/rcmd require
+	// a client device-risk token (X-Ud-Sts) and are intentionally not called.
+	pathStealCardSquareEapi = "/eapi/song/steal/card/square"
+	keyStealCardSquareEapi  = "/api/song/steal/card/square"
+	pathStealUserIconEapi   = "/eapi/song/steal/user/icon"
+	keyStealUserIconEapi    = "/api/song/steal/user/icon"
 )
 
 type OfficialEmojiItem struct {
@@ -514,6 +523,9 @@ func (s *Service) handleTrackOnlineListeners(ctx context.Context, params json.Ra
 		}
 	}
 	if len(items) == 0 {
+		items = s.fetchStealSquareCards(ctx, id)
+	}
+	if len(items) == 0 {
 		if raw, err := s.upstream.postRawWeapi(ctx, pathSimiUserWeapi, map[string]string{
 			"songid": id,
 			"limit":  "8",
@@ -534,5 +546,163 @@ func (s *Service) handleTrackOnlineListeners(ctx context.Context, params json.Ra
 	if items == nil {
 		items = []OnlineListenerItem{}
 	}
+
+	// Enrich with star-orbit avatar / vip / musician icon data where available.
+	if len(items) > 0 {
+		userIDs := make([]string, 0, len(items))
+		for _, it := range items {
+			if it.UserID != "" {
+				userIDs = append(userIDs, it.UserID)
+			}
+		}
+		if avatars := s.fetchStealUserAvatars(ctx, userIDs); len(avatars) > 0 {
+			for i := range items {
+				if items[i].AvatarURL == "" {
+					if av, ok := avatars[items[i].UserID]; ok && av != "" {
+						items[i].AvatarURL = av
+					}
+				}
+			}
+		}
+	}
+
 	return map[string]any{"listeners": items}, nil
+}
+
+// fetchStealSquareCards queries the official Android star-orbit (song-steal)
+// endpoint /eapi/song/steal/card/square, which returns the listener cards and
+// avatar data rendered on the "N people listening" page. Verified live to return
+// code 200 with a real login cookie. Fields beyond userId/nickname/avatarUrl are
+// tolerant because the RN bundle's exact response schema is only partially known.
+func (s *Service) fetchStealSquareCards(ctx context.Context, id string) []OnlineListenerItem {
+	raw, err := s.upstream.postRawStealEapi(ctx, pathStealCardSquareEapi, keyStealCardSquareEapi, map[string]any{
+		"songId": id,
+	})
+	if err != nil {
+		return nil
+	}
+	return extractStealCardItems(raw)
+}
+
+// fetchStealUserAvatars queries /eapi/song/steal/user/icon and returns a
+// userId -> avatar URL map so the caller can fill in missing avatars.
+func (s *Service) fetchStealUserAvatars(ctx context.Context, userIDs []string) map[string]string {
+	if len(userIDs) == 0 {
+		return nil
+	}
+	raw, err := s.upstream.postRawStealEapi(ctx, pathStealUserIconEapi, keyStealUserIconEapi, map[string]any{
+		"userIds": userIDs,
+	})
+	if err != nil {
+		return nil
+	}
+	return extractStealUserAvatarURLs(raw)
+}
+
+func extractStealCardItems(raw []byte) []OnlineListenerItem {
+	var root struct {
+		Code int `json:"code"`
+		Data struct {
+			UserCardVOList []map[string]any `json:"userCardVOList"`
+			AllUserIDList  []any            `json:"allUserIdList"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return nil
+	}
+	if root.Code != 200 {
+		return nil
+	}
+	out := make([]OnlineListenerItem, 0, len(root.Data.UserCardVOList))
+	seen := make(map[string]struct{}, len(root.Data.UserCardVOList))
+	for _, card := range root.Data.UserCardVOList {
+		item := map[string]any(card)
+		uid := anyToCleanID(item["userId"])
+		if uid == "" {
+			if user, ok := item["user"].(map[string]any); ok {
+				uid = anyToCleanID(user["userId"])
+			}
+		}
+		if uid == "" {
+			continue
+		}
+		if _, dup := seen[uid]; dup {
+			continue
+		}
+		seen[uid] = struct{}{}
+
+		nick := strings.TrimSpace(anyToString(item["nickname"]))
+		if nick == "" {
+			nick = strings.TrimSpace(anyToString(item["nickName"]))
+		}
+		avatar := strings.TrimSpace(anyToString(item["avatarUrl"]))
+		if avatar == "" {
+			avatar = strings.TrimSpace(anyToString(item["avatar"]))
+		}
+
+		var tags []string
+		addTag := func(v string) {
+			v = strings.TrimSpace(v)
+			if v == "" || len(tags) >= 3 {
+				return
+			}
+			for _, ex := range tags {
+				if ex == v {
+					return
+				}
+			}
+			tags = append(tags, v)
+		}
+		for _, tk := range []string{"recommendReason", "reason", "subTitle", "desc", "tagText", "matchReason", "label", "commonLabel"} {
+			addTag(anyToString(item[tk]))
+		}
+		if arr, ok := item["tags"].([]any); ok {
+			for _, t := range arr {
+				if ts, ok := t.(string); ok {
+					addTag(ts)
+				} else if tm, ok := t.(map[string]any); ok {
+					addTag(anyToString(tm["text"]))
+					addTag(anyToString(tm["name"]))
+				}
+			}
+		}
+
+		out = append(out, OnlineListenerItem{
+			UserID:    uid,
+			Nickname:  nick,
+			AvatarURL: avatar,
+			Tags:      tags,
+		})
+	}
+	return out
+}
+
+// extractStealUserAvatarURLs maps userId -> avatar URL from the star-orbit
+// user/icon endpoint. The endpoint's avatar field name is not fully confirmed,
+// so several common candidates are probed.
+func extractStealUserAvatarURLs(raw []byte) map[string]string {
+	var root struct {
+		Code int              `json:"code"`
+		Data []map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &root); err != nil {
+		return nil
+	}
+	if root.Code != 200 || len(root.Data) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(root.Data))
+	for _, d := range root.Data {
+		uid := anyToCleanID(d["userId"])
+		if uid == "" {
+			continue
+		}
+		for _, k := range []string{"avatarUrl", "avatar", "avatarImgUrl", "imgUrl", "icon"} {
+			if v := strings.TrimSpace(anyToString(d[k])); v != "" {
+				out[uid] = v
+				break
+			}
+		}
+	}
+	return out
 }

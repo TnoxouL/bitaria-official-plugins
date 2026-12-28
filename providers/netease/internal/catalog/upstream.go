@@ -188,6 +188,7 @@ type upstreamCaller interface {
 	ltEnd(ctx context.Context, roomID string) ([]byte, error)
 	postRawEapi(ctx context.Context, eapiPath, signKey string, params map[string]string) ([]byte, error)
 	postRawWeapi(ctx context.Context, weapiPath string, params map[string]string) ([]byte, error)
+	postRawStealEapi(ctx context.Context, eapiPath, signKey string, params map[string]any) ([]byte, error)
 }
 
 func lyricV1FormParams(id string) map[string]string {
@@ -419,6 +420,67 @@ func (u *defaultNeteaseUpstream) postRawWeapi(
 	params map[string]string,
 ) ([]byte, error) {
 	return u.postWeapi(ctx, defaultMainOrigin, weapiPath, params, nil)
+}
+
+// postRawStealEapi issues a request against the song-steal (star-orbit) eapi
+// endpoints. Unlike the desktop weapi/eapi callers these endpoints expect an
+// Android client header set and accept non-string (numeric / list) business
+// params, so they are encoded with encoding/json the same way the official
+// Android client does. Verified live against interface3.music.163.com with a
+// real login cookie: /eapi/song/steal/card/square and /eapi/song/steal/user/icon
+// return code 200.
+func (u *defaultNeteaseUpstream) postRawStealEapi(
+	ctx context.Context,
+	eapiPath string,
+	signKey string,
+	params map[string]any,
+) ([]byte, error) {
+	jarCookies := u.jar.Cookies(canonicalMainOriginURL)
+	csrfToken := util.CookieValueByName(jarCookies, "__csrf", "")
+	musicU := util.CookieValueByName(jarCookies, "MUSIC_U", "")
+	musicA := util.CookieValueByName(jarCookies, "MUSIC_A", "")
+	sDeviceID := util.CookieValueByName(jarCookies, "sDeviceId", "")
+
+	now := time.Now()
+	header := map[string]string{
+		"osver":       "9",
+		"deviceId":    sDeviceID,
+		"appver":      "9.6.48",
+		"versioncode": "90648",
+		"mobilename":  "VOG-AL00",
+		"buildver":    strconv.FormatInt(now.Unix(), 10),
+		"resolution":  "2160x1080",
+		"__csrf":      csrfToken,
+		"os":          "android",
+		"channel":     "netease",
+		"brand":       "HUAWEI",
+		"requestId":   strconv.FormatInt(now.UnixMilli(), 10) + "_" + strconv.Itoa(rand.Intn(1000)),
+	}
+	if musicU != "" {
+		header["MUSIC_U"] = musicU
+	}
+	if musicA != "" {
+		header["MUSIC_A"] = musicA
+	}
+
+	eapiData := make(map[string]any, len(params)+1)
+	for k, v := range params {
+		eapiData[k] = v
+	}
+	eapiData["header"] = header
+	encrypted := util.Eapi(signKey, eapiData)
+
+	extraCookies := make([]*http.Cookie, 0, len(header))
+	for k, v := range header {
+		if v != "" {
+			extraCookies = append(extraCookies, &http.Cookie{Name: k, Value: v})
+		}
+	}
+	body, err := u.postEncryptedAllowing(ctx, defaultInterfaceOrigin+eapiPath, encrypted, extraCookies, 200, 301, 400)
+	if err != nil {
+		return nil, err
+	}
+	return body, nil
 }
 
 func (u *defaultNeteaseUpstream) search(
@@ -836,6 +898,26 @@ func (u *httpUpstream) postRawWeapi(
 	params map[string]string,
 ) ([]byte, error) {
 	return u.postForm(ctx, defaultMainOrigin, weapiPath, params)
+}
+
+func (u *httpUpstream) postRawStealEapi(
+	ctx context.Context,
+	eapiPath string,
+	_ string,
+	params map[string]any,
+) ([]byte, error) {
+	form := make(map[string]string, len(params))
+	for k, v := range params {
+		switch tv := v.(type) {
+		case string:
+			form[k] = tv
+		default:
+			if b, err := json.Marshal(v); err == nil {
+				form[k] = string(b)
+			}
+		}
+	}
+	return u.postForm(ctx, defaultMainOrigin, eapiPath, form)
 }
 
 func formatUint32(v uint32) string {

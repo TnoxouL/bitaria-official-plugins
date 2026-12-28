@@ -63,8 +63,9 @@ type MultiLtChatPage struct {
 }
 
 type MultiLtCreateParams struct {
-	SongID        string `json:"song_id"`
-	AllowStranger bool   `json:"allow_stranger"`
+	SongID        string   `json:"song_id"`
+	AllowStranger bool     `json:"allow_stranger"`
+	InviteUIDs    []string `json:"invite_uids"`
 }
 
 type MultiLtJoinParams struct {
@@ -224,11 +225,26 @@ func (s *Service) handleMultiLtCreate(ctx context.Context, params json.RawMessag
 	if req.AllowStranger {
 		roomType = "2"
 	}
+	inviteUids := "[]"
+	if len(req.InviteUIDs) > 0 {
+		cleaned := make([]string, 0, len(req.InviteUIDs))
+		for _, uid := range req.InviteUIDs {
+			uid = strings.TrimSpace(uid)
+			if uid != "" {
+				cleaned = append(cleaned, uid)
+			}
+		}
+		if len(cleaned) > 0 {
+			if b, err := json.Marshal(cleaned); err == nil {
+				inviteUids = string(b)
+			}
+		}
+	}
 	body, err := s.upstream.postRawEapi(ctx, pathMultiLtCreate, keyMultiLtCreate, map[string]string{
 		"type":       roomType,
 		"songId":     songID,
 		"groupIds":   "[]",
-		"inviteUids": "[]",
+		"inviteUids": inviteUids,
 	})
 	if err != nil {
 		return nil, err
@@ -442,12 +458,12 @@ func (s *Service) handleMultiLtChatSend(ctx context.Context, params json.RawMess
 		chatRoomID = strings.TrimSpace(*snap.ChatRoomID)
 	}
 	_, err = s.upstream.postRawEapi(ctx, pathMultiLtChatSend, keyMultiLtChatSend, map[string]string{
-		"roomId":     chatRoomID,
-		"bizRoomId":  roomID,
-		"msg":        text,
-		"content":    text,
-		"msgType":    "TEXT",
-		"clientSeq":  strconv.FormatInt(time.Now().UnixMilli(), 10),
+		"roomId":    chatRoomID,
+		"bizRoomId": roomID,
+		"msg":       text,
+		"content":   text,
+		"msgType":   "TEXT",
+		"clientSeq": strconv.FormatInt(time.Now().UnixMilli(), 10),
 	})
 	if err != nil {
 		return nil, err
