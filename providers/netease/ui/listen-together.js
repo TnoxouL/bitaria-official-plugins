@@ -6,6 +6,13 @@ function escapeHtml(s) {
     .replace(/"/g, "&quot;");
 }
 
+// Anonymous listeners come from the onlineUser avatarList which only carries
+// avatar URLs (no real userId/nickname). Their user_id is a synthetic
+// "online_<n>_<i>" placeholder, so profile/invite actions are unavailable.
+function isAnonymousListener(u) {
+  return !!u && typeof u.user_id === "string" && u.user_id.indexOf("online_") === 0;
+}
+
 function parseInvite(raw) {
   const clean = String(raw || "").trim();
   if (!clean) return { roomId: "", inviterId: "" };
@@ -207,10 +214,12 @@ function mount(container, initialHost) {
         '<button type="button" class="ncm-icon-btn" data-action="close-pop">✕</button>' +
         "</div>" +
         '<div class="ncm-pop-actions">' +
-        '<button type="button" class="ncm-btn-sub" data-action="open-profile">查看主页</button>' +
-        (u.room_id
-          ? '<button type="button" class="ncm-btn-pri" data-action="join-listener-room">加入 Ta 的一起听</button>'
-          : '<button type="button" class="ncm-btn-pri" data-action="invite-listener">邀请一起听</button>') +
+        (isAnonymousListener(u)
+          ? '<span class="ncm-pop-desc">此刻正在听这首歌的匿名听友</span>'
+          : '<button type="button" class="ncm-btn-sub" data-action="open-profile">查看主页</button>' +
+            (u.room_id
+              ? '<button type="button" class="ncm-btn-pri" data-action="join-listener-room">加入 Ta 的一起听</button>'
+              : '<button type="button" class="ncm-btn-pri" data-action="invite-listener">邀请一起听</button>')) +
         "</div>" +
         "</div>";
     }

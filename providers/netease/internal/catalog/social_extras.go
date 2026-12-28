@@ -246,10 +246,11 @@ func (s *Service) handleSearchTopics(ctx context.Context, params json.RawMessage
 }
 
 type TrackOnlineCountResult struct {
-	Count           int64  `json:"count"`
-	Text            string `json:"text"`
-	IntervalSeconds int64  `json:"interval_seconds"`
-	Show            bool   `json:"show"`
+	Count           int64    `json:"count"`
+	Text            string   `json:"text"`
+	IntervalSeconds int64    `json:"interval_seconds"`
+	Show            bool     `json:"show"`
+	Avatars         []string `json:"avatars,omitempty"`
 }
 
 func (s *Service) handleTrackOnlineCount(ctx context.Context, params json.RawMessage) (any, error) {
@@ -284,6 +285,7 @@ func (s *Service) handleTrackOnlineCount(ctx context.Context, params json.RawMes
 		IntervalSeconds int64                   `json:"intervalSeconds"`
 		ShowEntrance    *bool                   `json:"showEntrance"`
 		OnlineUserMap   map[string]onlineUserVO `json:"onlineUserMap"`
+		AvatarList      []string                `json:"avatarList"`
 	}
 	var resp struct {
 		Data *onlinePayload `json:"data"`
@@ -324,6 +326,7 @@ func (s *Service) handleTrackOnlineCount(ctx context.Context, params json.RawMes
 		Text:            text,
 		IntervalSeconds: interval,
 		Show:            show,
+		Avatars:         p.AvatarList,
 	}, nil
 }
 
@@ -334,6 +337,40 @@ type OnlineListenerItem struct {
 	Tags      []string `json:"tags"`
 	RoomID    string   `json:"room_id,omitempty"`
 	InRoom    bool     `json:"in_room"`
+}
+
+// extractOnlineUserAvatars parses /eapi/pl/count/song/onlineUser responses and
+// turns the avatarList (URLs of users currently listening to this track) into
+// anonymous OnlineListenerItem entries for the star-orbit wall. The endpoint
+// only returns avatar URLs (no userId/nickname), so these are best-effort
+// visual listeners.
+func extractOnlineUserAvatars(raw []byte) []OnlineListenerItem {
+	var resp struct {
+		Code int `json:"code"`
+		Data struct {
+			OnlineUserCnt int64    `json:"onlineUserCnt"`
+			AvatarList    []string `json:"avatarList"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil
+	}
+	if resp.Code != 200 || len(resp.Data.AvatarList) == 0 {
+		return nil
+	}
+	out := make([]OnlineListenerItem, 0, len(resp.Data.AvatarList))
+	for i, av := range resp.Data.AvatarList {
+		av = strings.TrimSpace(av)
+		if av == "" {
+			continue
+		}
+		out = append(out, OnlineListenerItem{
+			UserID:    fmt.Sprintf("online_%d_%d", resp.Data.OnlineUserCnt, i),
+			Nickname:  "",
+			AvatarURL: av,
+		})
+	}
+	return out
 }
 
 func extractListenerItems(raw []byte) []OnlineListenerItem {
@@ -525,6 +562,20 @@ func (s *Service) handleTrackOnlineListeners(ctx context.Context, params json.Ra
 	}
 	var items []OnlineListenerItem
 	if req.Offset == 0 {
+		// Primary source: /eapi/pl/count/song/onlineUser returns the avatar list of
+		// people CURRENTLY listening to this exact track (verified live: songs with
+		// 22 concurrent listeners return 22 real avatar URLs). This is the genuine
+		// star-orbit "N people listening" data, available over the plain eapi channel
+		// with no risk control. Avatars have no userId/nickname, so we surface them
+		// as anonymous listener items for the orbit wall.
+		if raw, err := s.upstream.postRawEapi(ctx, pathSongOnlineEapi, keySongOnlineEapi, map[string]string{
+			"songId":  id,
+			"songIds": "[" + id + "]",
+		}); err == nil {
+			items = extractOnlineUserAvatars(raw)
+		}
+	}
+	if len(items) == 0 && req.Offset == 0 {
 		if raw, err := s.upstream.postRawEapi(ctx, pathSongMatchList, keySongMatchList, map[string]string{
 			"songId": id,
 		}); err == nil {
