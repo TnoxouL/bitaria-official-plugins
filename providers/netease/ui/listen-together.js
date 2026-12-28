@@ -31,16 +31,41 @@ const HEADPHONE_SVG =
   '2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>' +
   "</svg>";
 
-const ORBIT_SLOTS = [
-  { x: 50, y: 17, size: 46 },
-  { x: 25, y: 31, size: 50 },
-  { x: 77, y: 32, size: 50 },
-  { x: 18, y: 58, size: 44 },
-  { x: 80, y: 61, size: 52 },
-  { x: 34, y: 76, size: 48 },
-  { x: 67, y: 81, size: 42 },
-  { x: 16, y: 82, size: 40 },
-];
+// Deterministic pseudo-random in [0,1) from an integer seed (mulberry32-style).
+function orbitRand(seed) {
+  let t = (seed + 0x6d2b79f5) >>> 0;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+// Distribute N listener avatars evenly across concentric orbit rings around the
+// center "me" avatar. Returns percentage-based positions within the stage.
+function computeOrbitSlots(count) {
+  const slots = [];
+  if (count <= 0) return slots;
+  const perRing = [8, 14, 20];
+  let ring = 0;
+  let placed = 0;
+  let radius = 17;
+  while (placed < count) {
+    const capacity = perRing[Math.min(ring, perRing.length - 1)];
+    const take = Math.min(capacity, count - placed);
+    for (let i = 0; i < take; i++) {
+      const angle = (i / take) * Math.PI * 2 + ring * 0.35;
+      const jitter = (orbitRand(placed + i) - 0.5) * 3;
+      slots.push({
+        x: 50 + (radius + jitter) * Math.cos(angle),
+        y: 50 + (radius + jitter) * Math.sin(angle) * 0.82,
+        size: Math.max(30, 50 - ring * 6),
+      });
+    }
+    placed += take;
+    ring++;
+    radius += 13;
+  }
+  return slots;
+}
 
 function mount(container, initialHost) {
   let host = initialHost;
@@ -84,7 +109,7 @@ function mount(container, initialHost) {
     host
       .invokeExtension("track.online_listeners", { track_id: tid, offset: listenerOffset })
       .then((res) => {
-        listeners = Array.isArray(res && res.listeners) ? res.listeners.slice(0, 8) : [];
+        listeners = Array.isArray(res && res.listeners) ? res.listeners : [];
       })
       .catch(() => {
         listeners = [];
@@ -151,26 +176,31 @@ function mount(container, initialHost) {
     const myAvatar = host.auth && host.auth.avatar_url;
     const myNick = (host.auth && host.auth.nickname) || "我";
 
+    const orbitSlots = computeOrbitSlots(listeners.length);
     const nodesHtml = listeners
       .map((u, idx) => {
-        const slot = ORBIT_SLOTS[idx % ORBIT_SLOTS.length];
+        const slot = orbitSlots[idx] || { x: 50, y: 50, size: 40 };
         const tagLine = (u.tags || [])
           .slice(0, 2)
           .map((tg) => '<div class="ncm-orbit-tag">' + escapeHtml(tg) + "</div>")
           .join("");
+        const hasName = Boolean(u.nickname && u.nickname.trim());
         const avatarInner = u.avatar_url
           ? '<img src="' + escapeHtml(u.avatar_url) + '" alt="" class="ncm-orbit-img" />'
           : '<div class="ncm-orbit-fallback">' + escapeHtml((u.nickname || "听").slice(0, 1)) + "</div>";
         const badge = u.in_room
           ? '<span class="ncm-hp-badge">' + HEADPHONE_SVG + "</span>"
           : "";
+        const nameHtml = hasName
+          ? '<div class="ncm-orbit-name">' + escapeHtml(u.nickname) + "</div>"
+          : "";
         return (
           '<button type="button" class="ncm-orbit-node" data-listener-idx="' +
           idx +
           '" style="left:' +
-          slot.x +
+          slot.x.toFixed(2) +
           "%;top:" +
-          slot.y +
+          slot.y.toFixed(2) +
           '%">' +
           '<div class="ncm-orbit-avatar-wrap" style="width:' +
           slot.size +
@@ -180,9 +210,7 @@ function mount(container, initialHost) {
           avatarInner +
           badge +
           "</div>" +
-          '<div class="ncm-orbit-name">' +
-          escapeHtml(u.nickname || "云村听友") +
-          "</div>" +
+          nameHtml +
           tagLine +
           "</button>"
         );
@@ -200,9 +228,9 @@ function mount(container, initialHost) {
           ? '<img src="' + escapeHtml(u.avatar_url) + '" alt="" class="ncm-pop-ava" />'
           : '<div class="ncm-pop-ava ncm-pop-ava-fb">' + escapeHtml((u.nickname || "听").slice(0, 1)) + "</div>") +
         '<div class="ncm-pop-meta">' +
-        '<div class="ncm-pop-nick">' +
-        escapeHtml(u.nickname || "云村听友") +
-        "</div>" +
+        (u.nickname && u.nickname.trim()
+          ? '<div class="ncm-pop-nick">' + escapeHtml(u.nickname) + "</div>"
+          : "") +
         '<div class="ncm-pop-desc">' +
         escapeHtml(tags) +
         "</div>" +
@@ -224,8 +252,8 @@ function mount(container, initialHost) {
       !listenersLoading && listeners.length === 0
         ? '<div class="ncm-radar-empty">' +
           (host.auth && host.auth.logged_in
-            ? "当前曲目暂无公开同听听友，可点击右上角刷新或右侧发起一起听"
-            : "登录网易云账号后可发现此刻同听这首歌的云村听友") +
+            ? "当前曲目暂无同听听友，可在右侧发起一起听"
+            : "登录网易云账号后可查看此刻同听这首歌的听友") +
           "</div>"
         : "";
 
@@ -466,7 +494,7 @@ function mount(container, initialHost) {
       ".ncm-radar-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;z-index:2}" +
       ".ncm-radar-title{font-size:20px;font-weight:700;letter-spacing:-0.02em;color:var(--c-tx)}" +
       ".ncm-radar-sub{font-size:12px;color:var(--c-mu);margin-top:3px}" +
-      ".ncm-orbit-stage{position:relative;flex:1;min-height:360px;margin-top:8px}" +
+      ".ncm-orbit-stage{position:relative;flex:1;min-height:360px;margin-top:8px;overflow-y:auto;overflow-x:hidden}" +
       ".ncm-ring{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);border-radius:9999p" +
       "x;border:1px solid var(--c-ring);pointer-events:none}" +
       ".ncm-ring-1{width:170px;height:170px}.ncm-ring-2{width:295px;height:295px}.ncm-ring-3{width:420" +
